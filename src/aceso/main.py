@@ -5,6 +5,7 @@ from aceso.gym.api.routines import router as gym_routines_router
 from aceso.gym.api.sessions import session_exercises_router, sessions_router, sets_router
 from aceso.health.api.router import router as health_router
 from aceso.identity.api.api_keys import router as api_keys_router
+from aceso.identity.api.passwords import router as passwords_router
 from aceso.identity.api.router import router as auth_router
 from aceso.planner.api.calendar import agenda_router, events_router
 from aceso.planner.api.google import router as planner_google_router
@@ -19,6 +20,7 @@ def create_app() -> FastAPI:
     app = FastAPI(title="Aceso API", version="0.1.0")
     register_error_handlers(app)
     app.include_router(auth_router)
+    app.include_router(passwords_router)
     app.include_router(api_keys_router)
     app.include_router(gym_exercises_router)
     app.include_router(gym_routines_router)

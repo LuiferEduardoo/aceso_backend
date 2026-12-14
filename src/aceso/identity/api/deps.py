@@ -9,7 +9,11 @@ from aceso.identity.domain.api_keys import Principal, Scope, ScopeModule
 from aceso.identity.domain.entities import User
 from aceso.identity.infrastructure.api_key_repository import SqlAlchemyApiKeyRepository
 from aceso.identity.infrastructure.api_key_secrets import Sha256ApiKeySecrets
+from aceso.identity.infrastructure.password_reset_repository import (
+    SqlAlchemyPasswordResetTokenRepository,
+)
 from aceso.identity.infrastructure.repository import SqlAlchemyUserRepository
+from aceso.identity.infrastructure.reset_token_secrets import Sha256ResetTokenSecrets
 from aceso.identity.infrastructure.tokens import JwtAccessTokenIssuer
 from aceso.shared.api.deps import SessionDep, SettingsDep
 from aceso.shared.domain.errors import AuthenticationError, NotFoundError
@@ -68,6 +72,22 @@ def get_api_key_secrets() -> Sha256ApiKeySecrets:
 ApiKeySecretsDep = Annotated[Sha256ApiKeySecrets, Depends(get_api_key_secrets)]
 
 
+def get_reset_token_repository(session: SessionDep) -> SqlAlchemyPasswordResetTokenRepository:
+    return SqlAlchemyPasswordResetTokenRepository(session)
+
+
+ResetTokenRepositoryDep = Annotated[
+    SqlAlchemyPasswordResetTokenRepository, Depends(get_reset_token_repository)
+]
+
+
+def get_reset_token_secrets() -> Sha256ResetTokenSecrets:
+    return Sha256ResetTokenSecrets()
+
+
+ResetTokenSecretsDep = Annotated[Sha256ResetTokenSecrets, Depends(get_reset_token_secrets)]
+
+
 async def _load_user(users: UserRepositoryDep, user_id: int) -> User:
     try:
         return await GetUser(users).execute(user_id)
@@ -88,7 +108,11 @@ async def get_current_principal(
     When both are sent, the bearer token wins.
     """
     if token:
-        return Principal(user=await _load_user(users, tokens.verify(token)))
+        claims = tokens.verify(token)
+        user = await _load_user(users, claims.subject)
+        if not user.accepts_token_issued_at(claims.issued_at):
+            raise AuthenticationError("Session expired after a password change")
+        return Principal(user=user)
     if api_key:
         key = await AuthenticateApiKey(api_keys, api_key_secrets).execute(api_key)
         return Principal(

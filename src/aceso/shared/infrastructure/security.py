@@ -1,3 +1,4 @@
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -8,6 +9,12 @@ from aceso.shared.domain.errors import AuthenticationError
 
 # Tolerate small clock differences (PyJWT rejects tokens whose `iat` is in the future).
 CLOCK_LEEWAY = timedelta(seconds=10)
+
+
+@dataclass(frozen=True, slots=True)
+class TokenClaims:
+    subject: int
+    issued_at: datetime
 
 
 class Argon2PasswordHasher:
@@ -40,6 +47,10 @@ class JwtService:
 
     def decode(self, token: str, purpose: str) -> int:
         """Return the subject id or raise AuthenticationError."""
+        return self.decode_claims(token, purpose).subject
+
+    def decode_claims(self, token: str, purpose: str) -> TokenClaims:
+        """Return the subject id and issue time or raise AuthenticationError."""
         try:
             payload = jwt.decode(
                 token, self._secret, algorithms=[self._algorithm], leeway=CLOCK_LEEWAY
@@ -48,4 +59,9 @@ class JwtService:
             raise AuthenticationError("Invalid or expired token") from exc
         if payload.get("purpose") != purpose or not str(payload.get("sub", "")).isdigit():
             raise AuthenticationError("Invalid token")
-        return int(payload["sub"])
+        if not isinstance(payload.get("iat"), int | float):
+            raise AuthenticationError("Invalid token")
+        return TokenClaims(
+            subject=int(payload["sub"]),
+            issued_at=datetime.fromtimestamp(payload["iat"], tz=UTC),
+        )

@@ -1,4 +1,6 @@
-from sqlalchemy import func, select
+from datetime import datetime
+
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from aceso.identity.domain.entities import User
@@ -11,6 +13,7 @@ def _to_entity(model: UserModel) -> User:
         email=model.email,
         password_hash=model.password_hash,
         created_at=model.created_at,
+        password_changed_at=model.password_changed_at,
     )
 
 
@@ -33,3 +36,10 @@ class SqlAlchemyUserRepository:
         await self._session.flush()
         await self._session.refresh(model)
         return _to_entity(model)
+
+    async def update_password(self, user_id: int, password_hash: str, changed_at: datetime) -> None:
+        await self._session.execute(
+            update(UserModel)
+            .where(UserModel.id == user_id)
+            .values(password_hash=password_hash, password_changed_at=changed_at)
+        )

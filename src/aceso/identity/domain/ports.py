@@ -3,6 +3,7 @@ from typing import Protocol
 
 from aceso.identity.domain.api_keys import ApiKey, GeneratedApiKey
 from aceso.identity.domain.entities import User
+from aceso.identity.domain.password_reset import GeneratedResetToken, PasswordResetToken
 
 
 class UserRepository(Protocol):
@@ -11,6 +12,10 @@ class UserRepository(Protocol):
     async def get_by_email(self, email: str) -> User | None: ...
 
     async def add(self, user: User) -> User: ...
+
+    async def update_password(self, user_id: int, password_hash: str, changed_at: datetime) -> None:
+        """Store a new password hash and record when it changed (revokes older sessions)."""
+        ...
 
 
 class PasswordHasher(Protocol):
@@ -51,3 +56,25 @@ class ApiKeySecrets(Protocol):
         ...
 
     def matches(self, plaintext: str, key_hash: str) -> bool: ...
+
+
+class PasswordResetTokenRepository(Protocol):
+    async def add(self, token: PasswordResetToken) -> PasswordResetToken: ...
+
+    async def get_by_hash(self, token_hash: str) -> PasswordResetToken | None: ...
+
+    async def consume(self, token_id: int, used_at: datetime) -> bool:
+        """Mark the token as used. False when it was already used (lost a concurrent race)."""
+        ...
+
+    async def invalidate_unused(self, user_id: int) -> None:
+        """Drop every unused token of the user."""
+        ...
+
+
+class ResetTokenSecrets(Protocol):
+    """Generates password reset tokens and hashes presented ones for lookup."""
+
+    def generate(self) -> GeneratedResetToken: ...
+
+    def digest(self, plaintext: str) -> str: ...

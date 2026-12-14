@@ -15,6 +15,8 @@ class UserModel(IdMixin, TimestampMixin, Base):
 
     email: Mapped[str] = mapped_column(Text)
     password_hash: Mapped[str] = mapped_column(Text)
+    # Access tokens issued before this instant are rejected (see User.accepts_token_issued_at).
+    password_changed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     __table_args__ = (Index("uq_users_email_lower", func.lower(email), unique=True),)
 
@@ -39,3 +41,17 @@ class ApiKeyModel(IdMixin, TimestampMixin, Base):
         CheckConstraint("cardinality(scopes) >= 1", name="scopes_not_empty"),
         CheckConstraint(f"scopes <@ ARRAY[{_KNOWN_SCOPES}]::text[]", name="scopes_known"),
     )
+
+
+class PasswordResetTokenModel(IdMixin, TimestampMixin, Base):
+    __tablename__ = "password_reset_tokens"
+
+    user_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    # SHA-256 hex digest of the emailed token; the plaintext is never stored.
+    token_hash: Mapped[str] = mapped_column(Text, unique=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    __table_args__ = (CheckConstraint("length(token_hash) = 64", name="token_hash_length"),)

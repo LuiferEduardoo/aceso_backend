@@ -38,6 +38,13 @@ class Settings(BaseSettings):
     # Web app the browser returns to after OAuth callbacks (no trailing slash needed).
     frontend_url: str = "http://localhost:5173"
 
+    # Transactional email (Brevo). Without an API key, emails are logged instead of sent.
+    brevo_api_key: str = ""
+    email_from_address: str = ""
+    email_from_name: str = "Aceso"
+
+    password_reset_token_expire_minutes: int = 30
+
     # IANA zone that defines "calendar days" (agenda, ranges, all-day events, "today").
     timezone: str = "America/Bogota"
 

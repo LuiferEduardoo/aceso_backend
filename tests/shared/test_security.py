@@ -40,3 +40,19 @@ def test_password_hasher() -> None:
     password_hash = hasher.hash("password123")
     assert hasher.verify("password123", password_hash)
     assert not hasher.verify("nope", password_hash)
+
+
+def test_jwt_decode_claims_returns_issue_time_at_second_precision() -> None:
+    service = JwtService(SECRET)
+    before = datetime.now(UTC).replace(microsecond=0)
+    claims = service.decode_claims(service.encode(7, "access", timedelta(minutes=5)), "access")
+    assert claims.subject == 7
+    assert before <= claims.issued_at <= datetime.now(UTC)
+    assert claims.issued_at.microsecond == 0
+
+
+def test_jwt_decode_claims_requires_issue_time() -> None:
+    now = datetime.now(UTC)
+    token = jwt.encode({"sub": "1", "purpose": "access", "exp": now + timedelta(minutes=1)}, SECRET)
+    with pytest.raises(AuthenticationError):
+        JwtService(SECRET).decode_claims(token, "access")

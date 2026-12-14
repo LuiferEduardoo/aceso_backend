@@ -1,3 +1,5 @@
+from datetime import datetime
+
 import pytest
 
 from aceso.identity.application.use_cases import GetUser, LoginUser, RegisterUser
@@ -19,6 +21,11 @@ class FakeUserRepository:
         user.id = len(self.users) + 1
         self.users[user.id] = user
         return user
+
+    async def update_password(self, user_id: int, password_hash: str, changed_at: datetime) -> None:
+        user = self.users[user_id]
+        user.password_hash = password_hash
+        user.password_changed_at = changed_at
 
 
 class FakeHasher:

@@ -7,10 +7,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from aceso.shared.config import Settings, get_settings
 from aceso.shared.domain.credentials import CredentialStore
+from aceso.shared.domain.email import EmailSender
 from aceso.shared.domain.storage import FileStorage
 from aceso.shared.infrastructure.credentials import SqlAlchemyCredentialStore
 from aceso.shared.infrastructure.crypto import FernetCipher
 from aceso.shared.infrastructure.db import get_session
+from aceso.shared.infrastructure.email import BrevoEmailSender, LoggingEmailSender
 from aceso.shared.infrastructure.storage import LocalFileStorage, S3FileStorage
 
 # scope="function" commits before the response is sent, so commit errors reach the client.
@@ -49,3 +51,14 @@ def get_credential_store(session: SessionDep, settings: SettingsDep) -> SqlAlche
 
 
 CredentialStoreDep = Annotated[CredentialStore, Depends(get_credential_store)]
+
+
+def get_email_sender(settings: SettingsDep) -> EmailSender:
+    if settings.brevo_api_key:
+        return BrevoEmailSender(
+            settings.brevo_api_key, settings.email_from_address, settings.email_from_name
+        )
+    return LoggingEmailSender()
+
+
+EmailSenderDep = Annotated[EmailSender, Depends(get_email_sender)]

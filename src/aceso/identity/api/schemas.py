@@ -12,10 +12,31 @@ from pydantic import (
 
 from aceso.identity.domain.api_keys import API_KEY_NAME_MAX_LENGTH, ApiKey, Scope
 
+# Password policy shared by registration, password change and password reset.
+Password = Annotated[str, Field(min_length=8, max_length=128)]
+
 
 class UserCreate(BaseModel):
     email: EmailStr
-    password: str = Field(min_length=8, max_length=128)
+    password: Password
+
+
+class PasswordChange(BaseModel):
+    current_password: str = Field(min_length=1, max_length=128)
+    new_password: Password
+
+
+class PasswordForgot(BaseModel):
+    email: EmailStr
+
+
+class PasswordReset(BaseModel):
+    token: str = Field(min_length=1, max_length=256)
+    new_password: Password
+
+
+class Message(BaseModel):
+    detail: str
 
 
 class UserRead(BaseModel):
