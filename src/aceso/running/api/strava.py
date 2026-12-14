@@ -4,7 +4,8 @@ from typing import Annotated
 from fastapi import APIRouter, Path, Query, status
 from pydantic import AwareDatetime
 
-from aceso.identity.api.deps import CurrentUserIdDep
+from aceso.identity.api.deps import CurrentUserIdDep, require_module_scope
+from aceso.identity.domain.api_keys import ScopeModule
 from aceso.running.api.deps import (
     ActivityRepositoryDep,
     OAuthStateSignerDep,
@@ -26,11 +27,22 @@ from aceso.shared.api.deps import CredentialStoreDep
 from aceso.shared.domain.credentials import IntegrationProvider
 from aceso.shared.domain.errors import InvalidOperationError
 
+# Not router-level: the OAuth `/callback` must stay unauthenticated.
 strava_router = APIRouter(prefix="/running/strava", tags=["running"])
-activities_router = APIRouter(prefix="/running/activities", tags=["running"])
+_running_scope = [require_module_scope(ScopeModule.RUNNING)]
+
+activities_router = APIRouter(
+    prefix="/running/activities",
+    tags=["running"],
+    dependencies=[require_module_scope(ScopeModule.RUNNING)],
+)
 
 
-@strava_router.get("/authorize", summary="URL to send the user to for Strava consent")
+@strava_router.get(
+    "/authorize",
+    summary="URL to send the user to for Strava consent",
+    dependencies=_running_scope,
+)
 async def strava_authorize(
     user_id: CurrentUserIdDep, gateway: StravaGatewayDep, states: OAuthStateSignerDep
 ) -> AuthorizationUrl:
@@ -56,7 +68,7 @@ async def strava_callback(
     return StravaConnected()
 
 
-@strava_router.post("/sync")
+@strava_router.post("/sync", dependencies=_running_scope)
 async def strava_sync(
     user_id: CurrentUserIdDep,
     gateway: StravaGatewayDep,
@@ -68,7 +80,7 @@ async def strava_sync(
     return SyncResult(synced=synced)
 
 
-@strava_router.delete("", status_code=status.HTTP_204_NO_CONTENT)
+@strava_router.delete("", status_code=status.HTTP_204_NO_CONTENT, dependencies=_running_scope)
 async def strava_disconnect(user_id: CurrentUserIdDep, credentials: CredentialStoreDep) -> None:
     await credentials.delete(user_id, IntegrationProvider.STRAVA)
 

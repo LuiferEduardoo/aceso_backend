@@ -11,10 +11,15 @@ from aceso.gym.api.schemas import (
     WorkoutSessionRead,
 )
 from aceso.gym.domain.entities import Routine
-from aceso.identity.api.deps import CurrentUserIdDep
+from aceso.identity.api.deps import CurrentUserIdDep, require_module_scope
+from aceso.identity.domain.api_keys import ScopeModule
 from aceso.shared.domain.errors import InvalidOperationError
 
-router = APIRouter(prefix="/gym/routines", tags=["gym"])
+router = APIRouter(
+    prefix="/gym/routines",
+    tags=["gym"],
+    dependencies=[require_module_scope(ScopeModule.GYM)],
+)
 
 RoutineId = Annotated[int, Path(ge=1)]
 

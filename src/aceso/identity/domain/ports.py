@@ -1,5 +1,7 @@
+from datetime import datetime
 from typing import Protocol
 
+from aceso.identity.domain.api_keys import ApiKey, GeneratedApiKey
 from aceso.identity.domain.entities import User
 
 
@@ -19,3 +21,33 @@ class PasswordHasher(Protocol):
 
 class AccessTokenIssuer(Protocol):
     def issue(self, user_id: int) -> str: ...
+
+
+class ApiKeyRepository(Protocol):
+    async def add(self, api_key: ApiKey) -> ApiKey: ...
+
+    async def get(self, user_id: int, api_key_id: int) -> ApiKey | None: ...
+
+    async def get_by_prefix(self, prefix: str) -> ApiKey | None: ...
+
+    async def list_for_user(self, user_id: int) -> list[ApiKey]:
+        """Newest first."""
+        ...
+
+    async def update(self, api_key: ApiKey) -> ApiKey: ...
+
+    async def delete(self, user_id: int, api_key_id: int) -> bool: ...
+
+    async def mark_used(self, api_key_id: int, used_at: datetime) -> None: ...
+
+
+class ApiKeySecrets(Protocol):
+    """Generates API keys and checks presented ones against stored hashes."""
+
+    def generate(self) -> GeneratedApiKey: ...
+
+    def prefix_of(self, plaintext: str) -> str | None:
+        """Lookup prefix of a presented key, or None when it is malformed."""
+        ...
+
+    def matches(self, plaintext: str, key_hash: str) -> bool: ...

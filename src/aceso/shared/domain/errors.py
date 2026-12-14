@@ -24,3 +24,7 @@ class AuthenticationError(DomainError):
 
 class IntegrationError(DomainError):
     """An external provider (Strava, Garmin...) failed or is not configured."""
+
+
+class PermissionDeniedError(DomainError):
+    """The caller is authenticated but not allowed to perform the operation."""

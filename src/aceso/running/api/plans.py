@@ -3,7 +3,8 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Path, Query, status
 
-from aceso.identity.api.deps import CurrentUserIdDep
+from aceso.identity.api.deps import CurrentUserIdDep, require_module_scope
+from aceso.identity.domain.api_keys import ScopeModule
 from aceso.running.api.deps import TrainingPlanServiceDep
 from aceso.running.api.schemas import (
     PlannedRunIn,
@@ -16,8 +17,16 @@ from aceso.running.api.schemas import (
 from aceso.running.domain.entities import TrainingPlan
 from aceso.shared.domain.errors import InvalidOperationError
 
-plans_router = APIRouter(prefix="/running/plans", tags=["running"])
-planned_runs_router = APIRouter(prefix="/running/planned-runs", tags=["running"])
+plans_router = APIRouter(
+    prefix="/running/plans",
+    tags=["running"],
+    dependencies=[require_module_scope(ScopeModule.RUNNING)],
+)
+planned_runs_router = APIRouter(
+    prefix="/running/planned-runs",
+    tags=["running"],
+    dependencies=[require_module_scope(ScopeModule.RUNNING)],
+)
 
 ResourceId = Annotated[int, Path(ge=1)]
 

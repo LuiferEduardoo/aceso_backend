@@ -15,12 +15,25 @@ from aceso.gym.api.schemas import (
     WorkoutSessionUpdate,
 )
 from aceso.gym.domain.entities import WorkoutSession
-from aceso.identity.api.deps import CurrentUserIdDep
+from aceso.identity.api.deps import CurrentUserIdDep, require_module_scope
+from aceso.identity.domain.api_keys import ScopeModule
 from aceso.shared.domain.errors import InvalidOperationError
 
-sessions_router = APIRouter(prefix="/gym/sessions", tags=["gym"])
-session_exercises_router = APIRouter(prefix="/gym/session-exercises", tags=["gym"])
-sets_router = APIRouter(prefix="/gym/sets", tags=["gym"])
+sessions_router = APIRouter(
+    prefix="/gym/sessions",
+    tags=["gym"],
+    dependencies=[require_module_scope(ScopeModule.GYM)],
+)
+session_exercises_router = APIRouter(
+    prefix="/gym/session-exercises",
+    tags=["gym"],
+    dependencies=[require_module_scope(ScopeModule.GYM)],
+)
+sets_router = APIRouter(
+    prefix="/gym/sets",
+    tags=["gym"],
+    dependencies=[require_module_scope(ScopeModule.GYM)],
+)
 
 ResourceId = Annotated[int, Path(ge=1)]
 

@@ -17,11 +17,16 @@ from aceso.health.application.ingest import IngestHealthData
 from aceso.health.application.providers import ConnectHealthProvider, SyncHealthProvider
 from aceso.health.application.queries import HealthQueries
 from aceso.health.domain.entities import HealthSource, SampleMetric
-from aceso.identity.api.deps import CurrentUserIdDep
+from aceso.identity.api.deps import CurrentUserIdDep, require_module_scope
+from aceso.identity.domain.api_keys import ScopeModule
 from aceso.shared.api.deps import CredentialStoreDep
 from aceso.shared.domain.credentials import IntegrationProvider
 
-router = APIRouter(prefix="/health", tags=["health"])
+router = APIRouter(
+    prefix="/health",
+    tags=["health"],
+    dependencies=[require_module_scope(ScopeModule.HEALTH)],
+)
 
 FromDate = Annotated[date, Query(alias="from")]
 ToDate = Annotated[date, Query(alias="to")]

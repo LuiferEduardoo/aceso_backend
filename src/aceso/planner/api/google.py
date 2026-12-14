@@ -5,7 +5,8 @@ from urllib.parse import urlencode
 from fastapi import APIRouter, Query, status
 from fastapi.responses import RedirectResponse
 
-from aceso.identity.api.deps import CurrentUserIdDep
+from aceso.identity.api.deps import CurrentUserIdDep, require_module_scope
+from aceso.identity.domain.api_keys import ScopeModule
 from aceso.planner.api.deps import (
     CalendarEventRepositoryDep,
     GoogleGatewayDep,
@@ -38,7 +39,9 @@ from aceso.shared.domain.errors import AuthenticationError, DomainError
 
 logger = logging.getLogger(__name__)
 
+# Not router-level: the OAuth `/callback` must stay unauthenticated.
 router = APIRouter(prefix="/planner/google", tags=["planner"])
+_planner_scope = [require_module_scope(ScopeModule.PLANNER)]
 
 AGENDA_PATH = "/planner/agenda"
 
@@ -57,7 +60,11 @@ def _failure_reason(exc: DomainError) -> str:
     return "exchange_failed"
 
 
-@router.get("/authorize", summary="URL to send the user to for Google Calendar consent")
+@router.get(
+    "/authorize",
+    summary="URL to send the user to for Google Calendar consent",
+    dependencies=_planner_scope,
+)
 async def google_authorize(
     user_id: CurrentUserIdDep, gateway: GoogleGatewayDep, states: GoogleStateSignerDep
 ) -> AuthorizationUrl:
@@ -106,7 +113,11 @@ async def google_callback(
     return _agenda_redirect(frontend_url, google="connected")
 
 
-@router.get("/status", summary="Whether Google is connected and which calendar is synced")
+@router.get(
+    "/status",
+    summary="Whether Google is connected and which calendar is synced",
+    dependencies=_planner_scope,
+)
 async def google_status(
     user_id: CurrentUserIdDep, credentials: CredentialStoreDep, links: GoogleLinkRepositoryDep
 ) -> GoogleStatusRead:
@@ -114,7 +125,9 @@ async def google_status(
     return GoogleStatusRead.model_validate(result)
 
 
-@router.get("/calendars", summary="Calendars of the connected Google account")
+@router.get(
+    "/calendars", summary="Calendars of the connected Google account", dependencies=_planner_scope
+)
 async def google_calendars(
     user_id: CurrentUserIdDep, gateway: GoogleGatewayDep, credentials: CredentialStoreDep
 ) -> list[GoogleCalendarRead]:
@@ -122,7 +135,9 @@ async def google_calendars(
     return [GoogleCalendarRead.model_validate(c) for c in calendars]
 
 
-@router.put("/calendar", summary="Choose the Google calendar to sync with")
+@router.put(
+    "/calendar", summary="Choose the Google calendar to sync with", dependencies=_planner_scope
+)
 async def select_google_calendar(
     payload: GoogleCalendarSelect,
     user_id: CurrentUserIdDep,
@@ -137,7 +152,11 @@ async def select_google_calendar(
     return GoogleCalendarLinkRead.model_validate(link)
 
 
-@router.post("/sync", summary="Pull Google changes into the planner, then push local ones")
+@router.post(
+    "/sync",
+    summary="Pull Google changes into the planner, then push local ones",
+    dependencies=_planner_scope,
+)
 async def google_sync(
     user_id: CurrentUserIdDep,
     gateway: GoogleGatewayDep,
@@ -153,7 +172,7 @@ async def google_sync(
     return GoogleSyncResultRead.model_validate(result)
 
 
-@router.delete("", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete("", status_code=status.HTTP_204_NO_CONTENT, dependencies=_planner_scope)
 async def google_disconnect(
     user_id: CurrentUserIdDep, credentials: CredentialStoreDep, links: GoogleLinkRepositoryDep
 ) -> None:

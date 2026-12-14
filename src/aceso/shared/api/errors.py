@@ -8,6 +8,7 @@ from aceso.shared.domain.errors import (
     IntegrationError,
     InvalidOperationError,
     NotFoundError,
+    PermissionDeniedError,
 )
 
 _STATUS_BY_ERROR: dict[type[DomainError], int] = {
@@ -15,6 +16,7 @@ _STATUS_BY_ERROR: dict[type[DomainError], int] = {
     ConflictError: status.HTTP_409_CONFLICT,
     InvalidOperationError: status.HTTP_422_UNPROCESSABLE_CONTENT,
     AuthenticationError: status.HTTP_401_UNAUTHORIZED,
+    PermissionDeniedError: status.HTTP_403_FORBIDDEN,
     IntegrationError: status.HTTP_502_BAD_GATEWAY,
 }
 

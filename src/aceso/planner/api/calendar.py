@@ -3,7 +3,8 @@ from typing import Annotated
 
 from fastapi import APIRouter, Query, status
 
-from aceso.identity.api.deps import CurrentUserIdDep
+from aceso.identity.api.deps import CurrentUserIdDep, require_module_scope
+from aceso.identity.domain.api_keys import ScopeModule
 from aceso.planner.api.common import ResourceId, reject_nulls
 from aceso.planner.api.deps import AgendaDep, CalendarServiceDep
 from aceso.planner.api.schemas import (
@@ -17,8 +18,16 @@ from aceso.planner.api.schemas import (
 from aceso.planner.application.agenda import AgendaDay
 from aceso.planner.domain.entities import CalendarEvent
 
-events_router = APIRouter(prefix="/planner/events", tags=["planner"])
-agenda_router = APIRouter(prefix="/planner/agenda", tags=["planner"])
+events_router = APIRouter(
+    prefix="/planner/events",
+    tags=["planner"],
+    dependencies=[require_module_scope(ScopeModule.PLANNER)],
+)
+agenda_router = APIRouter(
+    prefix="/planner/agenda",
+    tags=["planner"],
+    dependencies=[require_module_scope(ScopeModule.PLANNER)],
+)
 
 FromDate = Annotated[date, Query(alias="from")]
 ToDate = Annotated[date, Query(alias="to")]

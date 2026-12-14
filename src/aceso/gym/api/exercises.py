@@ -5,11 +5,16 @@ from fastapi import APIRouter, File, Path, Response, UploadFile, status
 from aceso.gym.api.deps import ExerciseServiceDep
 from aceso.gym.api.schemas import ExerciseCreate, ExerciseRead, ExerciseUpdate
 from aceso.gym.domain.entities import Exercise
-from aceso.identity.api.deps import CurrentUserIdDep
+from aceso.identity.api.deps import CurrentUserIdDep, require_module_scope
+from aceso.identity.domain.api_keys import ScopeModule
 from aceso.shared.api.deps import SettingsDep
 from aceso.shared.domain.errors import InvalidOperationError
 
-router = APIRouter(prefix="/gym/exercises", tags=["gym"])
+router = APIRouter(
+    prefix="/gym/exercises",
+    tags=["gym"],
+    dependencies=[require_module_scope(ScopeModule.GYM)],
+)
 
 ExerciseId = Annotated[int, Path(ge=1)]
 

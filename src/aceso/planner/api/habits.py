@@ -3,7 +3,8 @@ from typing import Annotated
 
 from fastapi import APIRouter, Query, status
 
-from aceso.identity.api.deps import CurrentUserIdDep
+from aceso.identity.api.deps import CurrentUserIdDep, require_module_scope
+from aceso.identity.domain.api_keys import ScopeModule
 from aceso.planner.api.common import ResourceId, reject_nulls
 from aceso.planner.api.deps import HabitServiceDep, HabitTrackingDep
 from aceso.planner.api.schemas import (
@@ -16,7 +17,11 @@ from aceso.planner.api.schemas import (
 )
 from aceso.planner.domain.entities import Habit
 
-router = APIRouter(prefix="/planner/habits", tags=["planner"])
+router = APIRouter(
+    prefix="/planner/habits",
+    tags=["planner"],
+    dependencies=[require_module_scope(ScopeModule.PLANNER)],
+)
 
 
 @router.post("", status_code=status.HTTP_201_CREATED)
