@@ -1,6 +1,7 @@
 from collections.abc import AsyncIterator
 from datetime import datetime
 from functools import lru_cache
+from typing import Any
 
 from sqlalchemy import BigInteger, DateTime, Identity, MetaData, func
 from sqlalchemy.ext.asyncio import (
@@ -36,9 +37,24 @@ class TimestampMixin:
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
+def quote_schema(schema: str) -> str:
+    return '"' + schema.replace('"', '""') + '"'
+
+
+def search_path_connect_args(schema: str) -> dict[str, Any]:
+    """asyncpg connect args that pin the search_path to the app schema (then public)."""
+    search_path = "public" if schema == "public" else f"{quote_schema(schema)}, public"
+    return {"server_settings": {"search_path": search_path}}
+
+
 @lru_cache
 def get_engine() -> AsyncEngine:
-    return create_async_engine(get_settings().database_url, pool_pre_ping=True)
+    settings = get_settings()
+    return create_async_engine(
+        settings.database_url,
+        pool_pre_ping=True,
+        connect_args=search_path_connect_args(settings.database_schema),
+    )
 
 
 @lru_cache

@@ -1,3 +1,4 @@
+import re
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
@@ -11,6 +12,9 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     database_url: str = "postgresql+asyncpg://aceso:aceso@localhost:5442/aceso"
+    # Schema that holds the app tables. Managed hosts (e.g. Filess.io) may not let the
+    # role create tables in "public"; set it to a schema the role owns (created if missing).
+    database_schema: str = "public"
 
     jwt_secret: str
     jwt_algorithm: str = "HS256"
@@ -47,6 +51,13 @@ class Settings(BaseSettings):
 
     # IANA zone that defines "calendar days" (agenda, ranges, all-day events, "today").
     timezone: str = "America/Bogota"
+
+    @field_validator("database_schema")
+    @classmethod
+    def _valid_schema_name(cls, value: str) -> str:
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_$-]{0,62}", value):
+            raise ValueError(f"Invalid database schema name '{value}'")
+        return value
 
     @field_validator("timezone")
     @classmethod

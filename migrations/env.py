@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 
 import aceso.models  # noqa: F401  (registers every table on Base.metadata)
 from aceso.shared.config import get_settings
-from aceso.shared.infrastructure.db import Base
+from aceso.shared.infrastructure.db import Base, quote_schema, search_path_connect_args
 
 config = context.config
 if config.config_file_name is not None:
@@ -32,14 +32,31 @@ def run_migrations_offline() -> None:
         context.run_migrations()
 
 
+def _schema() -> str:
+    return get_settings().database_schema
+
+
 def do_run_migrations(connection: Connection) -> None:
-    context.configure(connection=connection, target_metadata=target_metadata)
+    context.configure(
+        connection=connection,
+        target_metadata=target_metadata,
+        version_table_schema=_schema(),
+    )
     with context.begin_transaction():
         context.run_migrations()
 
 
 async def run_async_migrations() -> None:
-    connectable = create_async_engine(_database_url(), poolclass=pool.NullPool)
+    schema = _schema()
+    connectable = create_async_engine(
+        _database_url(),
+        poolclass=pool.NullPool,
+        connect_args=search_path_connect_args(schema),
+    )
+    if schema != "public":
+        # committed on its own so the migration transaction can create tables in it
+        async with connectable.begin() as connection:
+            await connection.exec_driver_sql(f"CREATE SCHEMA IF NOT EXISTS {quote_schema(schema)}")
     async with connectable.connect() as connection:
         await connection.run_sync(do_run_migrations)
     await connectable.dispose()
