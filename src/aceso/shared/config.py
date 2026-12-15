@@ -42,6 +42,9 @@ class Settings(BaseSettings):
     # Web app the browser returns to after OAuth callbacks (no trailing slash needed).
     frontend_url: str = "http://localhost:5173"
 
+    # Browser origins allowed by CORS: comma-separated list, or "*" for any origin.
+    cors_origins: str = "http://localhost:5173,http://localhost:5174"
+
     # Transactional email (Brevo). Without an API key, emails are logged instead of sent.
     brevo_api_key: str = ""
     email_from_address: str = ""
@@ -67,6 +70,12 @@ class Settings(BaseSettings):
         except (ZoneInfoNotFoundError, ValueError) as exc:
             raise ValueError(f"Unknown timezone '{value}'") from exc
         return value
+
+
+def parse_cors_origins(value: str) -> list[str]:
+    """Split CORS_ORIGINS into origins; ["*"] means any origin."""
+    origins = [origin.strip().rstrip("/") for origin in value.split(",") if origin.strip()]
+    return ["*"] if "*" in origins else origins
 
 
 @lru_cache
