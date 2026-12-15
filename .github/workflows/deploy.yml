@@ -68,7 +68,7 @@ jobs:
             CONTAINER=aceso_app
             IMAGE="${{ needs.build.outputs.image }}:${{ github.sha }}"
             APP_PORT="${{ secrets.APP_PORT }}"
-            APP_PORT="${APP_PORT:-8000}"
+            APP_PORT="${APP_PORT:-3002}"
             GHCR_TOKEN="${{ secrets.GHCR_TOKEN }}"
 
             # log in only when a token is set (private package); otherwise assume public
