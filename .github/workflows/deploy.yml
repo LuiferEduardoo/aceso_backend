@@ -94,14 +94,21 @@ jobs:
               -v "$(pwd)/uploads:/app/uploads" \
               "$IMAGE"
 
-            # check it stayed up (startup applies migrations), then hit /healthz
-            sleep 10
-            if [ "$(docker inspect -f '{{.State.Running}}' "$CONTAINER")" != "true" ]; then
-              echo "Container is not running. Logs:"
-              docker logs --tail 50 "$CONTAINER"
-              exit 1
-            fi
-            if ! curl -fsS "http://127.0.0.1:${APP_PORT}/healthz" >/dev/null; then
+            # startup applies migrations first, so wait up to 60s for /healthz.
+            # A crash shows up as a restart (--restart unless-stopped) and fails fast.
+            HEALTHY=false
+            for _ in $(seq 1 30); do
+              if curl -fsS "http://127.0.0.1:${APP_PORT}/healthz" >/dev/null 2>&1; then
+                HEALTHY=true
+                break
+              fi
+              if [ "$(docker inspect -f '{{.RestartCount}}' "$CONTAINER")" != "0" ] \
+                || [ "$(docker inspect -f '{{.State.Running}}' "$CONTAINER")" != "true" ]; then
+                break
+              fi
+              sleep 2
+            done
+            if [ "$HEALTHY" != "true" ]; then
               echo "Health check failed. Logs:"
               docker logs --tail 50 "$CONTAINER"
               exit 1
