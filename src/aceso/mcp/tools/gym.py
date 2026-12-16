@@ -1,0 +1,220 @@
+"""Gym tools: exercises, routines and workout sessions (calendar, exercises, sets)."""
+
+from datetime import date
+from typing import Annotated
+
+from pydantic import Field
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from aceso.gym.api.schemas import (
+    ExerciseCreate,
+    ExerciseRead,
+    ExerciseSetIn,
+    ExerciseSetRead,
+    ExerciseSetUpdate,
+    ExerciseUpdate,
+    RoutineCreate,
+    RoutineRead,
+    SessionExerciseRead,
+    WorkoutSessionCreate,
+    WorkoutSessionRead,
+    WorkoutSessionUpdate,
+)
+from aceso.gym.application.apply_routine import ApplyRoutine
+from aceso.gym.application.exercises import ExerciseService
+from aceso.gym.application.routines import RoutineService
+from aceso.gym.application.sessions import WorkoutSessionService
+from aceso.gym.domain.entities import Exercise, Routine, WorkoutSession
+from aceso.gym.infrastructure.exercise_repository import SqlAlchemyExerciseRepository
+from aceso.gym.infrastructure.routine_repository import SqlAlchemyRoutineRepository
+from aceso.gym.infrastructure.session_repository import SqlAlchemyWorkoutSessionRepository
+from aceso.identity.domain.api_keys import Scope
+from aceso.mcp.toolkit import ScopedToolkit, reject_nulls
+
+Id = Annotated[int, Field(ge=1)]
+FromDate = Annotated[date, Field(description="First day, inclusive (YYYY-MM-DD)")]
+ToDate = Annotated[date, Field(description="Last day, inclusive (YYYY-MM-DD)")]
+
+
+def _exercises(session: AsyncSession) -> ExerciseService:
+    return ExerciseService(SqlAlchemyExerciseRepository(session))
+
+
+def _routines(session: AsyncSession) -> RoutineService:
+    return RoutineService(
+        SqlAlchemyRoutineRepository(session), SqlAlchemyExerciseRepository(session)
+    )
+
+
+def _sessions(session: AsyncSession) -> WorkoutSessionService:
+    return WorkoutSessionService(
+        SqlAlchemyWorkoutSessionRepository(session), SqlAlchemyExerciseRepository(session)
+    )
+
+
+def register(kit: ScopedToolkit) -> None:
+    # Exercises ---------------------------------------------------------------------------
+
+    @kit.tool(Scope.GYM_READ, "List the user's exercise catalog.")
+    async def list_exercises() -> list[ExerciseRead]:
+        async with kit.runtime.transaction() as tx:
+            exercises = await _exercises(tx.session).list_all(kit.user_id())
+        return [ExerciseRead.from_entity(e) for e in exercises]
+
+    @kit.tool(Scope.GYM_READ, "Get one exercise by id.")
+    async def get_exercise(exercise_id: Id) -> ExerciseRead:
+        async with kit.runtime.transaction() as tx:
+            exercise = await _exercises(tx.session).get(kit.user_id(), exercise_id)
+        return ExerciseRead.from_entity(exercise)
+
+    @kit.tool(
+        Scope.GYM_WRITE,
+        "Create an exercise in the user's catalog. secondary_muscles must be unique and "
+        "must not include the primary muscle_group.",
+    )
+    async def create_exercise(exercise: ExerciseCreate) -> ExerciseRead:
+        async with kit.runtime.transaction() as tx:
+            created = await _exercises(tx.session).create(
+                Exercise(user_id=kit.user_id(), **exercise.model_dump())
+            )
+        return ExerciseRead.from_entity(created)
+
+    @kit.tool(
+        Scope.GYM_WRITE, "Update an exercise. Only the fields present in `changes` are modified."
+    )
+    async def update_exercise(exercise_id: Id, changes: ExerciseUpdate) -> ExerciseRead:
+        values = changes.model_dump(exclude_unset=True)
+        reject_nulls(
+            values, "name", "muscle_group", "secondary_muscles", "equipment", "exercise_type"
+        )
+        async with kit.runtime.transaction() as tx:
+            exercise = await _exercises(tx.session).update(kit.user_id(), exercise_id, values)
+        return ExerciseRead.from_entity(exercise)
+
+    # Routines ----------------------------------------------------------------------------
+
+    @kit.tool(Scope.GYM_READ, "List the user's routines (workout templates) with their exercises.")
+    async def list_routines() -> list[RoutineRead]:
+        async with kit.runtime.transaction() as tx:
+            routines = await _routines(tx.session).list_all(kit.user_id())
+        return [RoutineRead.from_entity(r) for r in routines]
+
+    @kit.tool(Scope.GYM_READ, "Get one routine by id.")
+    async def get_routine(routine_id: Id) -> RoutineRead:
+        async with kit.runtime.transaction() as tx:
+            routine = await _routines(tx.session).get(kit.user_id(), routine_id)
+        return RoutineRead.from_entity(routine)
+
+    @kit.tool(
+        Scope.GYM_WRITE,
+        "Create a routine: an ordered list of the user's exercises with optional targets "
+        "(sets, reps, weight in kg, duration in seconds).",
+    )
+    async def create_routine(routine: RoutineCreate) -> RoutineRead:
+        async with kit.runtime.transaction() as tx:
+            created = await _routines(tx.session).create(
+                Routine(
+                    user_id=kit.user_id(),
+                    name=routine.name,
+                    description=routine.description,
+                    exercises=[item.to_entity() for item in routine.exercises],
+                )
+            )
+        return RoutineRead.from_entity(created)
+
+    @kit.tool(
+        Scope.GYM_WRITE,
+        "Schedule a planned workout session from a routine on a date (YYYY-MM-DD); the "
+        "routine's targets become planned sets.",
+    )
+    async def apply_routine(
+        routine_id: Id, scheduled_date: date, notes: str | None = None
+    ) -> WorkoutSessionRead:
+        async with kit.runtime.transaction() as tx:
+            use_case = ApplyRoutine(
+                SqlAlchemyRoutineRepository(tx.session),
+                SqlAlchemyWorkoutSessionRepository(tx.session),
+            )
+            session = await use_case.execute(kit.user_id(), routine_id, scheduled_date, notes)
+        return WorkoutSessionRead.model_validate(session)
+
+    # Workout sessions --------------------------------------------------------------------
+
+    @kit.tool(Scope.GYM_READ, "Workout calendar: sessions scheduled between two dates.")
+    async def list_sessions(start: FromDate, end: ToDate) -> list[WorkoutSessionRead]:
+        async with kit.runtime.transaction() as tx:
+            sessions = await _sessions(tx.session).calendar(kit.user_id(), start, end)
+        return [WorkoutSessionRead.model_validate(s) for s in sessions]
+
+    @kit.tool(Scope.GYM_READ, "Get one workout session with its exercises, sets and intervals.")
+    async def get_session(session_id: Id) -> WorkoutSessionRead:
+        async with kit.runtime.transaction() as tx:
+            session = await _sessions(tx.session).get(kit.user_id(), session_id)
+        return WorkoutSessionRead.model_validate(session)
+
+    @kit.tool(
+        Scope.GYM_WRITE,
+        "Create a workout session, optionally with nested exercises, sets and intervals. "
+        "Weights in kg, durations in seconds, distances in meters, rpe 1-10.",
+    )
+    async def create_session(session: WorkoutSessionCreate) -> WorkoutSessionRead:
+        async with kit.runtime.transaction() as tx:
+            created = await _sessions(tx.session).create(
+                WorkoutSession(
+                    user_id=kit.user_id(),
+                    exercises=[item.to_entity() for item in session.exercises],
+                    **session.model_dump(exclude={"exercises"}),
+                )
+            )
+        return WorkoutSessionRead.model_validate(created)
+
+    @kit.tool(
+        Scope.GYM_WRITE,
+        "Update a workout session's date, status, start/finish times or notes. Only the "
+        "fields present in `changes` are modified.",
+    )
+    async def update_session(session_id: Id, changes: WorkoutSessionUpdate) -> WorkoutSessionRead:
+        values = changes.model_dump(exclude_unset=True)
+        reject_nulls(values, "scheduled_date", "status")
+        async with kit.runtime.transaction() as tx:
+            session = await _sessions(tx.session).update(kit.user_id(), session_id, values)
+        return WorkoutSessionRead.model_validate(session)
+
+    @kit.tool(Scope.GYM_WRITE, "Add an exercise (from the user's catalog) to a workout session.")
+    async def add_session_exercise(
+        session_id: Id, exercise_id: Id, notes: str | None = None
+    ) -> SessionExerciseRead:
+        async with kit.runtime.transaction() as tx:
+            item = await _sessions(tx.session).add_exercise(
+                kit.user_id(), session_id, exercise_id, notes
+            )
+        return SessionExerciseRead.model_validate(item)
+
+    @kit.tool(
+        Scope.GYM_WRITE,
+        "Add a set to an exercise of a workout session (session_exercise_id comes from "
+        "get_session). Weights in kg, durations in seconds, distances in meters.",
+    )
+    async def add_set(session_exercise_id: Id, exercise_set: ExerciseSetIn) -> ExerciseSetRead:
+        async with kit.runtime.transaction() as tx:
+            created = await _sessions(tx.session).add_set(
+                kit.user_id(), session_exercise_id, exercise_set.to_entity()
+            )
+        return ExerciseSetRead.model_validate(created)
+
+    @kit.tool(
+        Scope.GYM_WRITE,
+        "Update a set. Only the fields present in `changes` are modified; `intervals`, when "
+        "present, replaces all intervals of the set.",
+    )
+    async def update_set(set_id: Id, changes: ExerciseSetUpdate) -> ExerciseSetRead:
+        values = changes.model_dump(exclude_unset=True, exclude={"intervals"})
+        reject_nulls(values, "completed")
+        intervals = (
+            [i.to_entity() for i in changes.intervals] if changes.intervals is not None else None
+        )
+        async with kit.runtime.transaction() as tx:
+            updated = await _sessions(tx.session).update_set(
+                kit.user_id(), set_id, values, intervals
+            )
+        return ExerciseSetRead.model_validate(updated)

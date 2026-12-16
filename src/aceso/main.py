@@ -4,6 +4,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from starlette.routing import Route
 
 from aceso.gym.api.exercises import router as gym_exercises_router
 from aceso.gym.api.routines import router as gym_routines_router
@@ -12,6 +13,8 @@ from aceso.health.api.router import router as health_router
 from aceso.identity.api.api_keys import router as api_keys_router
 from aceso.identity.api.passwords import router as passwords_router
 from aceso.identity.api.router import router as auth_router
+from aceso.mcp.runtime import McpRuntime
+from aceso.mcp.server import MCP_PATH, McpApp, create_mcp_app
 from aceso.planner.api.calendar import agenda_router, events_router
 from aceso.planner.api.google import router as planner_google_router
 from aceso.planner.api.habits import router as planner_habits_router
@@ -56,13 +59,27 @@ def _start_google_sync_job() -> PeriodicJob | None:
 
 
 @asynccontextmanager
-async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    mcp: McpApp = app.state.mcp
     google_sync_job = _start_google_sync_job()
     try:
-        yield
+        async with mcp.lifespan():
+            yield
     finally:
         if google_sync_job is not None:
             await google_sync_job.stop()
+
+
+def _mount_mcp(app: FastAPI) -> None:
+    """Remote MCP server at exactly /mcp (a plain route, so no /mcp/ redirect).
+
+    It authenticates API keys itself and enforces each tool's scope, so it is not an
+    APIRoute guarded by `require_module_scope`. The runtime reads `dependency_overrides`
+    live, so overrides made after app creation (tests) apply to MCP tools as well.
+    """
+    mcp = create_mcp_app(McpRuntime(app.dependency_overrides))
+    app.state.mcp = mcp
+    app.router.routes.append(Route(MCP_PATH, endpoint=mcp.asgi, include_in_schema=False))
 
 
 def create_app() -> FastAPI:
@@ -87,6 +104,8 @@ def create_app() -> FastAPI:
     app.include_router(events_router)
     app.include_router(agenda_router)
     app.include_router(planner_google_router)
+
+    _mount_mcp(app)
 
     @app.get("/healthz", tags=["system"])
     async def health_check() -> dict[str, str]:

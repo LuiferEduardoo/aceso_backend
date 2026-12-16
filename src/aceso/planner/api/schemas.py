@@ -3,6 +3,7 @@ from typing import Annotated
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
+from aceso.planner.application.agenda import AgendaDay
 from aceso.planner.application.habit_stats import StreakUnit
 from aceso.planner.domain.entities import (
     DEFAULT_TIMEZONE,
@@ -184,6 +185,26 @@ class AgendaDayRead(BaseModel):
     events: list[CalendarEventRead]
     tasks: list[TaskRead]
     habits: list[AgendaHabitRead]
+
+    @classmethod
+    def from_day(cls, day: AgendaDay) -> "AgendaDayRead":
+        return cls(
+            date=day.day,
+            events=[CalendarEventRead.model_validate(e) for e in day.events],
+            tasks=[TaskRead.model_validate(t) for t in day.tasks],
+            habits=[
+                AgendaHabitRead(
+                    habit_id=o.habit.id or 0,
+                    name=o.habit.name,
+                    time_of_day=o.habit.time_of_day,
+                    duration_min=o.habit.duration_min,
+                    target_count=o.habit.target_count,
+                    count=o.count,
+                    completed=o.completed,
+                )
+                for o in day.habits
+            ],
+        )
 
 
 class AuthorizationUrl(BaseModel):

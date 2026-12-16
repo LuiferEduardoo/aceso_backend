@@ -9,13 +9,10 @@ from aceso.planner.api.common import ResourceId, reject_nulls
 from aceso.planner.api.deps import AgendaDep, CalendarServiceDep, GoogleSyncTriggerDep
 from aceso.planner.api.schemas import (
     AgendaDayRead,
-    AgendaHabitRead,
     CalendarEventCreate,
     CalendarEventRead,
     CalendarEventUpdate,
-    TaskRead,
 )
-from aceso.planner.application.agenda import AgendaDay
 from aceso.planner.domain.entities import CalendarEvent
 
 events_router = APIRouter(
@@ -86,28 +83,8 @@ async def delete_event(
     await google_sync.schedule(user_id)
 
 
-def _day_read(day: AgendaDay) -> AgendaDayRead:
-    return AgendaDayRead(
-        date=day.day,
-        events=[CalendarEventRead.model_validate(e) for e in day.events],
-        tasks=[TaskRead.model_validate(t) for t in day.tasks],
-        habits=[
-            AgendaHabitRead(
-                habit_id=o.habit.id or 0,
-                name=o.habit.name,
-                time_of_day=o.habit.time_of_day,
-                duration_min=o.habit.duration_min,
-                target_count=o.habit.target_count,
-                count=o.count,
-                completed=o.completed,
-            )
-            for o in day.habits
-        ],
-    )
-
-
 @agenda_router.get("", summary="Per-day events, due/scheduled tasks and habits (local days)")
 async def agenda(
     start: FromDate, end: ToDate, user_id: CurrentUserIdDep, agenda: AgendaDep
 ) -> list[AgendaDayRead]:
-    return [_day_read(day) for day in await agenda.between(user_id, start, end)]
+    return [AgendaDayRead.from_day(day) for day in await agenda.between(user_id, start, end)]
