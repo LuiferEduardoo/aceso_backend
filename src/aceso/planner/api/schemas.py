@@ -196,6 +196,13 @@ class GoogleStatusRead(BaseModel):
     connected: bool = Field(description="Whether the user has Google credentials stored")
     calendar_id: str | None = Field(description="Calendar the planner syncs with")
     last_synced_at: datetime | None = Field(description="When the last successful sync ran")
+    needs_reconnect: bool = Field(
+        description="Google rejected the stored consent; automatic syncs are paused until "
+        "the user connects Google again",
+    )
+    last_sync_error: str | None = Field(
+        description="Why the last sync failed; null after a successful sync"
+    )
 
 
 class GoogleCalendarRead(BaseModel):

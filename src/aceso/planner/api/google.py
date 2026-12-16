@@ -12,9 +12,7 @@ from aceso.planner.api.deps import (
     GoogleGatewayDep,
     GoogleLinkRepositoryDep,
     GoogleStateSignerDep,
-    HabitRepositoryDep,
-    PlannerTimezoneDep,
-    TaskRepositoryDep,
+    GoogleSyncRunnerDep,
 )
 from aceso.planner.api.schemas import (
     AuthorizationUrl,
@@ -32,7 +30,6 @@ from aceso.planner.application.google import (
     SelectGoogleCalendar,
     StartGoogleAuthorization,
 )
-from aceso.planner.application.google_sync import SyncGoogleCalendar
 from aceso.planner.domain.errors import GoogleScopeNotGrantedError
 from aceso.shared.api.deps import CredentialStoreDep, SettingsDep
 from aceso.shared.domain.errors import AuthenticationError, DomainError
@@ -155,20 +152,17 @@ async def select_google_calendar(
 @router.post(
     "/sync",
     summary="Pull Google changes into the planner, then push local ones",
+    description=(
+        "Runs the same sync as the automatic one. Responds 409 when a sync for this user "
+        "is already running (retry later). Progress is saved as it goes, so a failure "
+        "keeps what was already synced; the error is reported in `/planner/google/status`."
+    ),
     dependencies=_planner_scope,
 )
 async def google_sync(
-    user_id: CurrentUserIdDep,
-    gateway: GoogleGatewayDep,
-    credentials: CredentialStoreDep,
-    links: GoogleLinkRepositoryDep,
-    events: CalendarEventRepositoryDep,
-    tasks: TaskRepositoryDep,
-    habits: HabitRepositoryDep,
-    tz: PlannerTimezoneDep,
+    user_id: CurrentUserIdDep, runner: GoogleSyncRunnerDep
 ) -> GoogleSyncResultRead:
-    use_case = SyncGoogleCalendar(gateway, credentials, links, events, tasks, habits, tz=tz)
-    result = await use_case.execute(user_id)
+    result = await runner.execute(user_id)
     return GoogleSyncResultRead.model_validate(result)
 
 

@@ -3,7 +3,11 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
 from aceso.planner.domain.entities import GoogleCalendar, GoogleCalendarLink, OAuthTokens
-from aceso.planner.domain.errors import GoogleScopeNotGrantedError
+from aceso.planner.domain.errors import (
+    GoogleNotConnectedError,
+    GoogleReauthorizationRequiredError,
+    GoogleScopeNotGrantedError,
+)
 from aceso.planner.domain.ports import (
     CalendarEventRepository,
     GoogleCalendarGateway,
@@ -31,11 +35,11 @@ async def valid_google_tokens(
     """Stored tokens, refreshed when about to expire. Google omits refresh_token on refresh."""
     payload = await credentials.get(user_id, PROVIDER)
     if payload is None:
-        raise NotFoundError("Google account is not connected")
+        raise GoogleNotConnectedError("Google account is not connected")
     tokens = OAuthTokens.from_payload(payload)
     if tokens.expires_within(clock(), REFRESH_MARGIN):
         if not tokens.refresh_token:
-            raise InvalidOperationError("Google authorization expired; connect again")
+            raise GoogleReauthorizationRequiredError("Google authorization expired; connect again")
         refreshed = await gateway.refresh(tokens.refresh_token)
         tokens = OAuthTokens(
             access_token=refreshed.access_token,
@@ -82,8 +86,13 @@ class CompleteGoogleAuthorization:
                 )
             tokens = OAuthTokens(tokens.access_token, tokens.expires_at, kept)
         await self._credentials.save(user_id, PROVIDER, tokens.to_payload())
-        if await self._links.get(user_id) is None:
+        link = await self._links.get(user_id)
+        if link is None:
             await self._links.save(GoogleCalendarLink(user_id=user_id))
+        elif link.needs_reconnect or link.consecutive_failures:
+            # Fresh consent: let the automatic sync pick this user up again right away.
+            link.clear_failures()
+            await self._links.save(link)
         return user_id
 
 
@@ -159,6 +168,8 @@ class GoogleConnectionStatus:
     connected: bool
     calendar_id: str | None = None
     last_synced_at: datetime | None = None
+    needs_reconnect: bool = False
+    last_sync_error: str | None = None
 
 
 class GetGoogleStatus:
@@ -175,5 +186,9 @@ class GetGoogleStatus:
         if link is None:
             return GoogleConnectionStatus(connected=True)
         return GoogleConnectionStatus(
-            connected=True, calendar_id=link.calendar_id, last_synced_at=link.last_synced_at
+            connected=True,
+            calendar_id=link.calendar_id,
+            last_synced_at=link.last_synced_at,
+            needs_reconnect=link.needs_reconnect,
+            last_sync_error=link.last_sync_error,
         )

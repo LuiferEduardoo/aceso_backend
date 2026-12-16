@@ -23,6 +23,8 @@ os.environ["STRAVA_CLIENT_ID"] = "test-client-id"
 os.environ["STRAVA_CLIENT_SECRET"] = "test-client-secret"
 os.environ["GOOGLE_CLIENT_ID"] = "test-google-client-id"
 os.environ["GOOGLE_CLIENT_SECRET"] = "test-google-client-secret"
+# No periodic job nor write-triggered syncs unless a test turns them on explicitly.
+os.environ["GOOGLE_SYNC_ENABLED"] = "false"
 os.environ["FRONTEND_URL"] = "http://frontend.test"
 # The test client talks plain HTTP (http://test) and httpx, like browsers, never sends a
 # Secure cookie over HTTP. The Secure attribute itself is asserted in test_refresh_api.py.
@@ -42,7 +44,7 @@ from sqlalchemy.pool import NullPool  # noqa: E402
 import aceso.models  # noqa: E402, F401
 from aceso.main import create_app  # noqa: E402
 from aceso.shared.config import get_settings  # noqa: E402
-from aceso.shared.infrastructure.db import Base, get_session  # noqa: E402
+from aceso.shared.infrastructure.db import Base, get_session, get_sessionmaker  # noqa: E402
 
 
 @pytest.fixture(scope="session")
@@ -78,6 +80,8 @@ def app(sessionmaker: async_sessionmaker[AsyncSession]) -> FastAPI:
                 raise
 
     app.dependency_overrides[get_session] = _get_session
+    # Work that opens its own sessions (e.g. the Google sync) uses the test database too.
+    app.dependency_overrides[get_sessionmaker] = lambda: sessionmaker
     return app
 
 

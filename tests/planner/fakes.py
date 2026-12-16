@@ -1,3 +1,5 @@
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from copy import deepcopy
 from datetime import UTC, date, datetime
 from typing import Any
@@ -262,6 +264,9 @@ class FakeGoogleCalendarLinkRepository:
     async def delete(self, user_id: int) -> None:
         self.links.pop(user_id, None)
 
+    async def list_all(self) -> list[GoogleCalendarLink]:
+        return [deepcopy(link) for _, link in sorted(self.links.items())]
+
 
 class FakeCredentialStore:
     def __init__(self) -> None:
@@ -287,3 +292,70 @@ class FakeStates:
         if not state.startswith("state-"):
             raise AuthenticationError("Invalid state")
         return int(state.removeprefix("state-"))
+
+
+class FakeSyncLock:
+    """In-process stand-in for the advisory lock; `busy` users are held by someone else."""
+
+    def __init__(self) -> None:
+        self.busy: set[int] = set()
+        self.acquired: list[int] = []
+
+    @asynccontextmanager
+    async def hold(self, user_id: int) -> AsyncIterator[bool]:
+        if user_id in self.busy:
+            yield False
+            return
+        self.busy.add(user_id)
+        self.acquired.append(user_id)
+        try:
+            yield True
+        finally:
+            self.busy.discard(user_id)
+
+
+class FakeGoogleSyncUnitOfWork:
+    """Shares the fake repositories and imitates a transaction over their state.
+
+    `commit` snapshots every repository; `rollback` (and leaving the unit of work
+    without committing) restores the last snapshot.
+    """
+
+    def __init__(
+        self,
+        links: FakeGoogleCalendarLinkRepository,
+        events: FakeCalendarEventRepository,
+        tasks: FakeTaskRepository,
+        habits: FakeHabitRepository,
+        credentials: FakeCredentialStore,
+    ) -> None:
+        self.links = links
+        self.events = events
+        self.tasks = tasks
+        self.habits = habits
+        self.credentials = credentials
+        self.commits = 0
+        self._snapshot = self._take()
+
+    def _repos(self) -> list[Any]:
+        return [self.links, self.events, self.tasks, self.habits, self.credentials]
+
+    def _take(self) -> list[dict[str, Any]]:
+        return [deepcopy(vars(repo)) for repo in self._repos()]
+
+    async def commit(self) -> None:
+        self.commits += 1
+        self._snapshot = self._take()
+
+    async def rollback(self) -> None:
+        for repo, state in zip(self._repos(), self._snapshot, strict=True):
+            vars(repo).clear()
+            vars(repo).update(deepcopy(state))
+
+    @asynccontextmanager
+    async def __call__(self) -> AsyncIterator["FakeGoogleSyncUnitOfWork"]:
+        self._snapshot = self._take()
+        try:
+            yield self
+        finally:
+            await self.rollback()

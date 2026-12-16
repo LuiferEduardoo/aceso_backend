@@ -12,6 +12,10 @@ def _to_entity(model: GoogleCalendarLinkModel) -> GoogleCalendarLink:
         calendar_id=model.calendar_id,
         sync_token=model.sync_token,
         last_synced_at=model.last_synced_at,
+        last_sync_error=model.last_sync_error,
+        last_sync_failed_at=model.last_sync_failed_at,
+        consecutive_failures=model.consecutive_failures,
+        needs_reconnect=model.needs_reconnect,
     )
 
 
@@ -31,6 +35,10 @@ class SqlAlchemyGoogleCalendarLinkRepository:
         model.calendar_id = link.calendar_id
         model.sync_token = link.sync_token
         model.last_synced_at = link.last_synced_at
+        model.last_sync_error = link.last_sync_error
+        model.last_sync_failed_at = link.last_sync_failed_at
+        model.consecutive_failures = link.consecutive_failures
+        model.needs_reconnect = link.needs_reconnect
         await self._session.flush()
         return _to_entity(model)
 
@@ -38,6 +46,10 @@ class SqlAlchemyGoogleCalendarLinkRepository:
         await self._session.execute(
             delete(GoogleCalendarLinkModel).where(GoogleCalendarLinkModel.user_id == user_id)
         )
+
+    async def list_all(self) -> list[GoogleCalendarLink]:
+        stmt = select(GoogleCalendarLinkModel).order_by(GoogleCalendarLinkModel.user_id)
+        return [_to_entity(m) for m in await self._session.scalars(stmt)]
 
     async def _load(self, user_id: int) -> GoogleCalendarLinkModel | None:
         stmt = select(GoogleCalendarLinkModel).where(GoogleCalendarLinkModel.user_id == user_id)

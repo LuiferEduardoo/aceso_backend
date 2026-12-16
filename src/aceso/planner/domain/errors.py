@@ -1,4 +1,4 @@
-from aceso.shared.domain.errors import IntegrationError, InvalidOperationError
+from aceso.shared.domain.errors import IntegrationError, InvalidOperationError, NotFoundError
 
 
 class SyncTokenExpiredError(IntegrationError):
@@ -11,3 +11,15 @@ class RemoteEventMissingError(IntegrationError):
 
 class GoogleScopeNotGrantedError(InvalidOperationError):
     """The user finished the Google consent screen without granting Calendar access."""
+
+
+class GoogleNotConnectedError(NotFoundError):
+    """The user has no stored Google credentials (never connected or disconnected)."""
+
+
+class GoogleReauthorizationRequiredError(InvalidOperationError):
+    """Google rejected our credentials (revoked/expired consent): the user must connect again."""
+
+
+class GoogleRateLimitedError(IntegrationError):
+    """Google throttled us (429 or a 403 rate/quota reason): back off, do not retry now."""

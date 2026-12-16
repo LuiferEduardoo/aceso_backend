@@ -53,6 +53,12 @@ class Settings(BaseSettings):
     google_client_secret: str = ""
     google_redirect_uri: str = "http://localhost:8000/planner/google/callback"
 
+    # Automatic Google Calendar sync: a periodic background job plus a sync scheduled after
+    # every planner write. The manual POST /planner/google/sync works either way.
+    google_sync_enabled: bool = True
+    # How often the periodic job runs; also the base of the per-user failure backoff.
+    google_sync_interval_minutes: int = Field(default=5, ge=1)
+
     # Web app the browser returns to after OAuth callbacks (no trailing slash needed).
     frontend_url: str = "http://localhost:5173"
 

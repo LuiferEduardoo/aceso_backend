@@ -6,7 +6,7 @@ from fastapi import APIRouter, Query, status
 from aceso.identity.api.deps import CurrentUserIdDep, require_module_scope
 from aceso.identity.domain.api_keys import ScopeModule
 from aceso.planner.api.common import ResourceId, reject_nulls
-from aceso.planner.api.deps import AgendaDep, CalendarServiceDep
+from aceso.planner.api.deps import AgendaDep, CalendarServiceDep, GoogleSyncTriggerDep
 from aceso.planner.api.schemas import (
     AgendaDayRead,
     AgendaHabitRead,
@@ -35,9 +35,13 @@ ToDate = Annotated[date, Query(alias="to")]
 
 @events_router.post("", status_code=status.HTTP_201_CREATED)
 async def create_event(
-    payload: CalendarEventCreate, user_id: CurrentUserIdDep, service: CalendarServiceDep
+    payload: CalendarEventCreate,
+    user_id: CurrentUserIdDep,
+    service: CalendarServiceDep,
+    google_sync: GoogleSyncTriggerDep,
 ) -> CalendarEventRead:
     event = await service.create(CalendarEvent(user_id=user_id, **payload.model_dump()))
+    await google_sync.schedule(user_id)
     return CalendarEventRead.model_validate(event)
 
 
@@ -62,17 +66,24 @@ async def update_event(
     payload: CalendarEventUpdate,
     user_id: CurrentUserIdDep,
     service: CalendarServiceDep,
+    google_sync: GoogleSyncTriggerDep,
 ) -> CalendarEventRead:
     changes = payload.model_dump(exclude_unset=True)
     reject_nulls(changes, "title", "start_at", "end_at", "all_day")
-    return CalendarEventRead.model_validate(await service.update(user_id, event_id, changes))
+    event = await service.update(user_id, event_id, changes)
+    await google_sync.schedule(user_id)
+    return CalendarEventRead.model_validate(event)
 
 
 @events_router.delete("/{event_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_event(
-    event_id: ResourceId, user_id: CurrentUserIdDep, service: CalendarServiceDep
+    event_id: ResourceId,
+    user_id: CurrentUserIdDep,
+    service: CalendarServiceDep,
+    google_sync: GoogleSyncTriggerDep,
 ) -> None:
     await service.delete(user_id, event_id)
+    await google_sync.schedule(user_id)
 
 
 def _day_read(day: AgendaDay) -> AgendaDayRead:

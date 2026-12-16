@@ -176,8 +176,48 @@ class GoogleCalendarLink:
     calendar_id: str = "primary"
     sync_token: str | None = None
     last_synced_at: datetime | None = None
+    last_sync_error: str | None = None
+    last_sync_failed_at: datetime | None = None
+    consecutive_failures: int = 0
+    # Google rejected the stored consent: automatic syncs stop until the user reconnects.
+    needs_reconnect: bool = False
     id: int | None = None
 
+    def record_success(self, at: datetime) -> None:
+        self.last_synced_at = at
+        self.clear_failures()
+
+    def record_failure(self, at: datetime, error: str, *, needs_reconnect: bool) -> None:
+        self.last_sync_error = error[:MAX_SYNC_ERROR_LENGTH]
+        self.last_sync_failed_at = at
+        self.consecutive_failures += 1
+        self.needs_reconnect = self.needs_reconnect or needs_reconnect
+
+    def clear_failures(self) -> None:
+        self.last_sync_error = None
+        self.last_sync_failed_at = None
+        self.consecutive_failures = 0
+        self.needs_reconnect = False
+
+    def next_auto_sync_at(self, interval: timedelta) -> datetime | None:
+        """Earliest moment an automatic sync may retry after failures (None: right away).
+
+        Exponential backoff: `interval * 2^(failures-1)`, capped at MAX_SYNC_BACKOFF.
+        """
+        if self.consecutive_failures <= 0 or self.last_sync_failed_at is None:
+            return None
+        exponent = min(self.consecutive_failures - 1, 16)  # 2^16 intervals is way past the cap
+        return self.last_sync_failed_at + min(interval * 2**exponent, MAX_SYNC_BACKOFF)
+
+    def due_for_auto_sync(self, now: datetime, interval: timedelta) -> bool:
+        if self.needs_reconnect:
+            return False
+        retry_at = self.next_auto_sync_at(interval)
+        return retry_at is None or now >= retry_at
+
+
+MAX_SYNC_BACKOFF = timedelta(hours=6)
+MAX_SYNC_ERROR_LENGTH = 500
 
 ACESO_REF_KEY = "aceso_ref"
 

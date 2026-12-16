@@ -6,7 +6,7 @@ from fastapi import APIRouter, Query, status
 from aceso.identity.api.deps import CurrentUserIdDep, require_module_scope
 from aceso.identity.domain.api_keys import ScopeModule
 from aceso.planner.api.common import ResourceId, reject_nulls
-from aceso.planner.api.deps import HabitServiceDep, HabitTrackingDep
+from aceso.planner.api.deps import GoogleSyncTriggerDep, HabitServiceDep, HabitTrackingDep
 from aceso.planner.api.schemas import (
     HabitCreate,
     HabitLogIn,
@@ -26,9 +26,13 @@ router = APIRouter(
 
 @router.post("", status_code=status.HTTP_201_CREATED)
 async def create_habit(
-    payload: HabitCreate, user_id: CurrentUserIdDep, service: HabitServiceDep
+    payload: HabitCreate,
+    user_id: CurrentUserIdDep,
+    service: HabitServiceDep,
+    google_sync: GoogleSyncTriggerDep,
 ) -> HabitRead:
     habit = await service.create(Habit(user_id=user_id, **payload.model_dump()))
+    await google_sync.schedule(user_id)
     return HabitRead.model_validate(habit)
 
 
@@ -55,6 +59,7 @@ async def update_habit(
     payload: HabitUpdate,
     user_id: CurrentUserIdDep,
     service: HabitServiceDep,
+    google_sync: GoogleSyncTriggerDep,
 ) -> HabitRead:
     changes = payload.model_dump(exclude_unset=True)
     reject_nulls(
@@ -67,28 +72,44 @@ async def update_habit(
         "timezone",
         "sync_to_calendar",
     )
-    return HabitRead.model_validate(await service.update(user_id, habit_id, changes))
+    habit = await service.update(user_id, habit_id, changes)
+    await google_sync.schedule(user_id)
+    return HabitRead.model_validate(habit)
 
 
 @router.delete("/{habit_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_habit(
-    habit_id: ResourceId, user_id: CurrentUserIdDep, service: HabitServiceDep
+    habit_id: ResourceId,
+    user_id: CurrentUserIdDep,
+    service: HabitServiceDep,
+    google_sync: GoogleSyncTriggerDep,
 ) -> None:
     await service.delete(user_id, habit_id)
+    await google_sync.schedule(user_id)
 
 
 @router.post("/{habit_id}/archive")
 async def archive_habit(
-    habit_id: ResourceId, user_id: CurrentUserIdDep, service: HabitServiceDep
+    habit_id: ResourceId,
+    user_id: CurrentUserIdDep,
+    service: HabitServiceDep,
+    google_sync: GoogleSyncTriggerDep,
 ) -> HabitRead:
-    return HabitRead.model_validate(await service.archive(user_id, habit_id))
+    habit = await service.archive(user_id, habit_id)
+    await google_sync.schedule(user_id)
+    return HabitRead.model_validate(habit)
 
 
 @router.post("/{habit_id}/unarchive")
 async def unarchive_habit(
-    habit_id: ResourceId, user_id: CurrentUserIdDep, service: HabitServiceDep
+    habit_id: ResourceId,
+    user_id: CurrentUserIdDep,
+    service: HabitServiceDep,
+    google_sync: GoogleSyncTriggerDep,
 ) -> HabitRead:
-    return HabitRead.model_validate(await service.unarchive(user_id, habit_id))
+    habit = await service.unarchive(user_id, habit_id)
+    await google_sync.schedule(user_id)
+    return HabitRead.model_validate(habit)
 
 
 @router.get("/{habit_id}/logs")

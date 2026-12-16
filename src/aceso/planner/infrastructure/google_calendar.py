@@ -16,14 +16,21 @@ from aceso.planner.domain.entities import (
     RemoteEvent,
     RemoteEventPage,
 )
-from aceso.planner.domain.errors import RemoteEventMissingError, SyncTokenExpiredError
-from aceso.shared.domain.errors import IntegrationError, InvalidOperationError, NotFoundError
+from aceso.planner.domain.errors import (
+    GoogleRateLimitedError,
+    GoogleReauthorizationRequiredError,
+    RemoteEventMissingError,
+    SyncTokenExpiredError,
+)
+from aceso.shared.domain.errors import IntegrationError, NotFoundError
 
 AUTHORIZE_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 TOKEN_URL = "https://oauth2.googleapis.com/token"
 API_URL = "https://www.googleapis.com/calendar/v3"
 SCOPE = "https://www.googleapis.com/auth/calendar"
 PAGE_SIZE = 250
+# Google also answers 403 when throttling; those must not be mistaken for revoked consent.
+RATE_LIMIT_REASONS = frozenset({"rateLimitExceeded", "userRateLimitExceeded", "quotaExceeded"})
 
 
 def _tokens(data: dict[str, Any]) -> OAuthTokens:
@@ -262,10 +269,21 @@ class GoogleCalendarClient:
 
     @staticmethod
     def _check(response: httpx.Response) -> Any:
+        if response.status_code == 429 or (
+            response.status_code == 403 and _error_reasons(response) & RATE_LIMIT_REASONS
+        ):
+            raise GoogleRateLimitedError("Google rate limit reached, try again later")
         if response.status_code in (400, 401, 403):
-            raise InvalidOperationError("Google rejected the request; connect again")
-        if response.status_code == 429:
-            raise IntegrationError("Google rate limit reached, try again later")
+            raise GoogleReauthorizationRequiredError("Google rejected the request; connect again")
         if response.is_error:
             raise IntegrationError(f"Google error ({response.status_code})")
         return response.json() if response.content else {}
+
+
+def _error_reasons(response: httpx.Response) -> set[str]:
+    """`error.errors[].reason` values of a Google API error body (empty when unparsable)."""
+    try:
+        errors = response.json().get("error", {}).get("errors", [])
+        return {str(e.get("reason")) for e in errors if isinstance(e, dict)}
+    except (ValueError, AttributeError):
+        return set()

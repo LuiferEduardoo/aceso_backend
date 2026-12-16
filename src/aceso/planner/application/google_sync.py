@@ -1,6 +1,6 @@
 """Two-way Google Calendar sync: pull remote changes, then push local ones."""
 
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
@@ -15,7 +15,11 @@ from aceso.planner.domain.entities import (
     GoogleCalendarLink,
     RemoteEvent,
 )
-from aceso.planner.domain.errors import RemoteEventMissingError, SyncTokenExpiredError
+from aceso.planner.domain.errors import (
+    GoogleNotConnectedError,
+    RemoteEventMissingError,
+    SyncTokenExpiredError,
+)
 from aceso.planner.domain.ports import (
     CalendarEventRepository,
     GoogleCalendarGateway,
@@ -24,7 +28,6 @@ from aceso.planner.domain.ports import (
     TaskRepository,
 )
 from aceso.shared.domain.credentials import CredentialStore
-from aceso.shared.domain.errors import NotFoundError
 
 FULL_SYNC_PAST = timedelta(days=30)
 FULL_SYNC_FUTURE = timedelta(days=365)
@@ -34,6 +37,13 @@ HABIT_REF_PREFIX = "habit:"
 
 def _utcnow() -> datetime:
     return datetime.now(UTC)
+
+
+async def _no_checkpoint() -> None:
+    return None
+
+
+Checkpoint = Callable[[], Awaitable[None]]
 
 
 @dataclass(frozen=True, slots=True)
@@ -64,7 +74,13 @@ class SyncGoogleCalendar:
         habits: HabitRepository,
         clock: Callable[[], datetime] = _utcnow,
         tz: ZoneInfo = DEFAULT_TZ,
+        checkpoint: Checkpoint = _no_checkpoint,
     ) -> None:
+        """`checkpoint` makes the progress so far durable (e.g. commits the transaction).
+
+        It runs after the pull and after every pushed event, so a failure half-way keeps
+        the sync token, refreshed OAuth tokens and Google ids already created.
+        """
         self._gateway = gateway
         self._credentials = credentials
         self._links = links
@@ -73,18 +89,21 @@ class SyncGoogleCalendar:
         self._habits = habits
         self._clock = clock
         self._tz = tz
+        self._checkpoint = checkpoint
 
     async def execute(self, user_id: int) -> GoogleSyncResult:
         link = await self._links.get(user_id)
         if link is None:
-            raise NotFoundError("Google account is not connected")
+            raise GoogleNotConnectedError("Google account is not connected")
         tokens = await valid_google_tokens(self._gateway, self._credentials, user_id, self._clock)
         pulled = await self._pull(user_id, tokens.access_token, link)
         # Keep the pull's sync token even if the push fails half-way.
         await self._links.save(link)
+        await self._checkpoint()
         pushed, deleted = await self._push(user_id, tokens.access_token, link.calendar_id)
-        link.last_synced_at = self._clock()
+        link.record_success(self._clock())
         await self._links.save(link)
+        await self._checkpoint()
         return GoogleSyncResult(pulled=pulled, pushed=pushed, deleted=deleted)
 
     # -- pull -------------------------------------------------------------------------------
@@ -238,6 +257,7 @@ class SyncGoogleCalendar:
                     )
                     deleted += 1
                 await self._events.delete(event)
+                await self._checkpoint()
                 continue
             draft = await self._draft(event)
             remote = None
@@ -255,6 +275,7 @@ class SyncGoogleCalendar:
             event.remote_updated_at = remote.updated
             event.sync_pending = False
             await self._events.update(event)
+            await self._checkpoint()
             pushed += 1
         return pushed, deleted
 

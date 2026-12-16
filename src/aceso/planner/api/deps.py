@@ -1,11 +1,13 @@
 from typing import Annotated
 from zoneinfo import ZoneInfo
 
-from fastapi import Depends
+from fastapi import BackgroundTasks, Depends
 
 from aceso.identity.api.deps import JwtServiceDep
+from aceso.planner.api.sync_trigger import GoogleSyncTrigger
 from aceso.planner.application.agenda import Agenda
 from aceso.planner.application.calendar import CalendarService
+from aceso.planner.application.google_sync_runner import RunGoogleSync
 from aceso.planner.application.habits import HabitService, HabitTracking
 from aceso.planner.application.tasks import TaskService
 from aceso.planner.domain.ports import (
@@ -17,13 +19,13 @@ from aceso.planner.domain.ports import (
     TaskRepository,
 )
 from aceso.planner.infrastructure.event_repository import SqlAlchemyCalendarEventRepository
-from aceso.planner.infrastructure.google_calendar import GoogleCalendarClient
 from aceso.planner.infrastructure.google_link_repository import (
     SqlAlchemyGoogleCalendarLinkRepository,
 )
+from aceso.planner.infrastructure.google_sync_job import build_google_sync_runner, google_gateway
 from aceso.planner.infrastructure.habit_repository import SqlAlchemyHabitRepository
 from aceso.planner.infrastructure.task_repository import SqlAlchemyTaskRepository
-from aceso.shared.api.deps import SessionDep, SettingsDep
+from aceso.shared.api.deps import SessionDep, SessionmakerDep, SettingsDep
 from aceso.shared.infrastructure.oauth_state import JwtOAuthStateSigner
 
 GOOGLE_STATE_PURPOSE = "google_oauth_state"
@@ -90,12 +92,7 @@ CalendarEventRepositoryDep = Annotated[
 
 
 def get_google_gateway(settings: SettingsDep) -> GoogleCalendarGateway:
-    return GoogleCalendarClient(
-        settings.google_client_id,
-        settings.google_client_secret,
-        settings.google_redirect_uri,
-        timezone=settings.timezone,
-    )
+    return google_gateway(settings)
 
 
 GoogleGatewayDep = Annotated[GoogleCalendarGateway, Depends(get_google_gateway)]
@@ -129,3 +126,31 @@ def get_habit_repository(session: SessionDep) -> HabitRepository:
 
 
 HabitRepositoryDep = Annotated[HabitRepository, Depends(get_habit_repository)]
+
+
+def get_google_sync_runner(
+    settings: SettingsDep, sessionmaker: SessionmakerDep, gateway: GoogleGatewayDep
+) -> RunGoogleSync:
+    # Own sessions, not the request's: the sync commits progress as it goes.
+    return build_google_sync_runner(settings, sessionmaker, gateway)
+
+
+GoogleSyncRunnerDep = Annotated[RunGoogleSync, Depends(get_google_sync_runner)]
+
+
+def get_google_sync_trigger(
+    background_tasks: BackgroundTasks,
+    links: GoogleLinkRepositoryDep,
+    settings: SettingsDep,
+    sessionmaker: SessionmakerDep,
+    gateway: GoogleGatewayDep,
+) -> GoogleSyncTrigger:
+    return GoogleSyncTrigger(
+        background_tasks,
+        links,
+        lambda: build_google_sync_runner(settings, sessionmaker, gateway),
+        enabled=settings.google_sync_enabled,
+    )
+
+
+GoogleSyncTriggerDep = Annotated[GoogleSyncTrigger, Depends(get_google_sync_trigger)]

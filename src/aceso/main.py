@@ -1,3 +1,7 @@
+import logging
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -12,10 +16,14 @@ from aceso.planner.api.calendar import agenda_router, events_router
 from aceso.planner.api.google import router as planner_google_router
 from aceso.planner.api.habits import router as planner_habits_router
 from aceso.planner.api.tasks import router as planner_tasks_router
+from aceso.planner.infrastructure.google_sync_job import PeriodicJob, build_google_sync_job
 from aceso.running.api.plans import planned_runs_router, plans_router
 from aceso.running.api.strava import activities_router, strava_router
 from aceso.shared.api.errors import register_error_handlers
 from aceso.shared.config import get_settings, parse_cors_origins
+from aceso.shared.infrastructure.db import get_sessionmaker
+
+logger = logging.getLogger(__name__)
 
 
 def _add_cors(app: FastAPI) -> None:
@@ -33,8 +41,32 @@ def _add_cors(app: FastAPI) -> None:
     )
 
 
+def _start_google_sync_job() -> PeriodicJob | None:
+    settings = get_settings()
+    if not settings.google_sync_enabled:
+        return None
+    try:
+        job = build_google_sync_job(settings, get_sessionmaker())
+    except Exception:
+        # A misconfiguration (e.g. no FERNET_KEY) must not keep the API from starting.
+        logger.exception("Periodic Google sync disabled: could not be configured")
+        return None
+    job.start()
+    return job
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+    google_sync_job = _start_google_sync_job()
+    try:
+        yield
+    finally:
+        if google_sync_job is not None:
+            await google_sync_job.stop()
+
+
 def create_app() -> FastAPI:
-    app = FastAPI(title="Aceso API", version="0.1.0")
+    app = FastAPI(title="Aceso API", version="0.1.0", lifespan=lifespan)
     _add_cors(app)
     register_error_handlers(app)
     app.include_router(auth_router)

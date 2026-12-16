@@ -1,3 +1,4 @@
+from contextlib import AbstractAsyncContextManager
 from datetime import date, datetime
 from typing import Protocol
 
@@ -14,6 +15,7 @@ from aceso.planner.domain.entities import (
     Task,
     TaskStatus,
 )
+from aceso.shared.domain.credentials import CredentialStore
 
 
 class HabitRepository(Protocol):
@@ -121,6 +123,10 @@ class GoogleCalendarLinkRepository(Protocol):
 
     async def delete(self, user_id: int) -> None: ...
 
+    async def list_all(self) -> list[GoogleCalendarLink]:
+        """Every user's link (used by the periodic sync to find who to sync)."""
+        ...
+
 
 class GoogleCalendarGateway(Protocol):
     def authorization_url(self, state: str) -> str: ...
@@ -165,3 +171,32 @@ class OAuthStateSigner(Protocol):
     def issue(self, user_id: int) -> str: ...
 
     def verify(self, state: str) -> int: ...
+
+
+class SyncLock(Protocol):
+    """Per-user mutual exclusion for Google syncs, valid across processes and replicas."""
+
+    def hold(self, user_id: int) -> AbstractAsyncContextManager[bool]:
+        """Try to take the user's lock without waiting; yields whether it was acquired.
+
+        The lock is released when the context exits (also on errors and cancellation).
+        """
+        ...
+
+
+class GoogleSyncUnitOfWork(Protocol):
+    """Repositories sharing one transaction whose progress the sync can checkpoint."""
+
+    links: GoogleCalendarLinkRepository
+    events: CalendarEventRepository
+    tasks: TaskRepository
+    habits: HabitRepository
+    credentials: CredentialStore
+
+    async def commit(self) -> None:
+        """Persist everything done so far; later work runs in a new transaction."""
+        ...
+
+    async def rollback(self) -> None:
+        """Discard everything since the last commit."""
+        ...

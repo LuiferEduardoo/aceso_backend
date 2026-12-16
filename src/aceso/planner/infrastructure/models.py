@@ -190,8 +190,15 @@ class GoogleCalendarLinkModel(IdMixin, TimestampMixin, Base):
     calendar_id: Mapped[str] = mapped_column(Text, server_default="primary")
     sync_token: Mapped[str | None] = mapped_column(Text)
     last_synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_sync_error: Mapped[str | None] = mapped_column(Text)
+    last_sync_failed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    consecutive_failures: Mapped[int] = mapped_column(Integer, server_default="0")
+    needs_reconnect: Mapped[bool] = mapped_column(Boolean, server_default="false")
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), sort_order=11
     )
 
-    __table_args__ = (CheckConstraint("length(calendar_id) >= 1", name="calendar_id"),)
+    __table_args__ = (
+        CheckConstraint("length(calendar_id) >= 1", name="calendar_id"),
+        CheckConstraint("consecutive_failures >= 0", name="consecutive_failures"),
+    )

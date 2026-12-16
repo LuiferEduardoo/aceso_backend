@@ -113,14 +113,26 @@ async def test_google_callback_redirects_failures_with_a_reason(
 async def test_google_status(app: FastAPI, auth_client: AsyncClient) -> None:
     api = FakeGoogleCalendarApi()
     use_fake_google(app, api)
-    disconnected = {"connected": False, "calendar_id": None, "last_synced_at": None}
+    disconnected = {
+        "connected": False,
+        "calendar_id": None,
+        "last_synced_at": None,
+        "needs_reconnect": False,
+        "last_sync_error": None,
+    }
     response = await auth_client.get("/planner/google/status")
     assert response.status_code == 200, response.text
     assert response.json() == disconnected
 
     await connect_google(auth_client)
     response = await auth_client.get("/planner/google/status")
-    assert response.json() == {"connected": True, "calendar_id": "primary", "last_synced_at": None}
+    assert response.json() == {
+        "connected": True,
+        "calendar_id": "primary",
+        "last_synced_at": None,
+        "needs_reconnect": False,
+        "last_sync_error": None,
+    }
 
     await auth_client.put(
         "/planner/google/calendar", json={"calendar_id": "family@group.calendar.google.com"}
