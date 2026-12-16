@@ -24,6 +24,9 @@ os.environ["STRAVA_CLIENT_SECRET"] = "test-client-secret"
 os.environ["GOOGLE_CLIENT_ID"] = "test-google-client-id"
 os.environ["GOOGLE_CLIENT_SECRET"] = "test-google-client-secret"
 os.environ["FRONTEND_URL"] = "http://frontend.test"
+# The test client talks plain HTTP (http://test) and httpx, like browsers, never sends a
+# Secure cookie over HTTP. The Secure attribute itself is asserted in test_refresh_api.py.
+os.environ["REFRESH_COOKIE_SECURE"] = "false"
 
 from fastapi import FastAPI  # noqa: E402
 from httpx import ASGITransport, AsyncClient  # noqa: E402

@@ -1,10 +1,13 @@
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import pytest
 
+from aceso.identity.application.refresh_tokens import StartRefreshSession
 from aceso.identity.application.use_cases import GetUser, LoginUser, RegisterUser
 from aceso.identity.domain.entities import User
+from aceso.identity.domain.refresh_tokens import RefreshPolicy
 from aceso.shared.domain.errors import AuthenticationError, ConflictError, NotFoundError
+from tests.identity.fakes import FakeOpaqueSecrets, FakeRefreshTokens
 
 
 class FakeUserRepository:
@@ -41,6 +44,12 @@ class FakeTokens:
         return f"token-{user_id}"
 
 
+def login_user(users: FakeUserRepository) -> LoginUser:
+    policy = RefreshPolicy(timedelta(days=30), timedelta(days=180), timedelta(seconds=10))
+    sessions = StartRefreshSession(FakeRefreshTokens(), FakeOpaqueSecrets(), policy)
+    return LoginUser(users, FakeHasher(), FakeTokens(), sessions)
+
+
 async def test_register_normalizes_email_and_hashes_password() -> None:
     users = FakeUserRepository()
     user = await RegisterUser(users, FakeHasher()).execute("  Runner@Example.COM ", "password1")
@@ -58,8 +67,8 @@ async def test_register_rejects_duplicate_email() -> None:
 async def test_login_returns_token_for_valid_credentials() -> None:
     users = FakeUserRepository()
     await RegisterUser(users, FakeHasher()).execute("a@example.com", "password1")
-    token = await LoginUser(users, FakeHasher(), FakeTokens()).execute("A@example.com", "password1")
-    assert token == "token-1"
+    tokens = await login_user(users).execute("A@example.com", "password1")
+    assert tokens.access_token == "token-1"
 
 
 @pytest.mark.parametrize(("email", "password"), [("a@example.com", "bad"), ("x@example.com", "p")])
@@ -67,7 +76,7 @@ async def test_login_rejects_invalid_credentials(email: str, password: str) -> N
     users = FakeUserRepository()
     await RegisterUser(users, FakeHasher()).execute("a@example.com", "password1")
     with pytest.raises(AuthenticationError):
-        await LoginUser(users, FakeHasher(), FakeTokens()).execute(email, password)
+        await login_user(users).execute(email, password)
 
 
 async def test_get_user_raises_when_missing() -> None:

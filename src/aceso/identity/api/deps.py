@@ -1,3 +1,4 @@
+from datetime import timedelta
 from typing import Annotated
 
 from fastapi import Depends, Request, params
@@ -7,13 +8,17 @@ from aceso.identity.application.api_keys import AuthenticateApiKey
 from aceso.identity.application.use_cases import GetUser
 from aceso.identity.domain.api_keys import Principal, Scope, ScopeModule
 from aceso.identity.domain.entities import User
+from aceso.identity.domain.refresh_tokens import RefreshPolicy
 from aceso.identity.infrastructure.api_key_repository import SqlAlchemyApiKeyRepository
 from aceso.identity.infrastructure.api_key_secrets import Sha256ApiKeySecrets
+from aceso.identity.infrastructure.opaque_token_secrets import Sha256OpaqueTokenSecrets
 from aceso.identity.infrastructure.password_reset_repository import (
     SqlAlchemyPasswordResetTokenRepository,
 )
+from aceso.identity.infrastructure.refresh_token_repository import (
+    SqlAlchemyRefreshTokenRepository,
+)
 from aceso.identity.infrastructure.repository import SqlAlchemyUserRepository
-from aceso.identity.infrastructure.reset_token_secrets import Sha256ResetTokenSecrets
 from aceso.identity.infrastructure.tokens import JwtAccessTokenIssuer
 from aceso.shared.api.deps import SessionDep, SettingsDep
 from aceso.shared.domain.errors import AuthenticationError, NotFoundError
@@ -81,11 +86,31 @@ ResetTokenRepositoryDep = Annotated[
 ]
 
 
-def get_reset_token_secrets() -> Sha256ResetTokenSecrets:
-    return Sha256ResetTokenSecrets()
+def get_opaque_token_secrets() -> Sha256OpaqueTokenSecrets:
+    return Sha256OpaqueTokenSecrets()
 
 
-ResetTokenSecretsDep = Annotated[Sha256ResetTokenSecrets, Depends(get_reset_token_secrets)]
+OpaqueTokenSecretsDep = Annotated[Sha256OpaqueTokenSecrets, Depends(get_opaque_token_secrets)]
+
+
+def get_refresh_token_repository(session: SessionDep) -> SqlAlchemyRefreshTokenRepository:
+    return SqlAlchemyRefreshTokenRepository(session)
+
+
+RefreshTokenRepositoryDep = Annotated[
+    SqlAlchemyRefreshTokenRepository, Depends(get_refresh_token_repository)
+]
+
+
+def get_refresh_policy(settings: SettingsDep) -> RefreshPolicy:
+    return RefreshPolicy(
+        token_lifetime=timedelta(days=settings.refresh_token_expire_days),
+        session_max=timedelta(days=settings.refresh_session_max_days),
+        reuse_grace=timedelta(seconds=settings.refresh_token_reuse_grace_seconds),
+    )
+
+
+RefreshPolicyDep = Annotated[RefreshPolicy, Depends(get_refresh_policy)]
 
 
 async def _load_user(users: UserRepositoryDep, user_id: int) -> User:

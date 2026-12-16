@@ -3,9 +3,10 @@ from datetime import timedelta
 from fastapi import APIRouter, BackgroundTasks, status
 
 from aceso.identity.api.deps import (
+    OpaqueTokenSecretsDep,
     PasswordHasherDep,
+    RefreshTokenRepositoryDep,
     ResetTokenRepositoryDep,
-    ResetTokenSecretsDep,
     SessionUserIdDep,
     UserRepositoryDep,
 )
@@ -32,13 +33,15 @@ async def change_password(
     users: UserRepositoryDep,
     hasher: PasswordHasherDep,
     reset_tokens: ResetTokenRepositoryDep,
+    refresh_tokens: RefreshTokenRepositoryDep,
 ) -> None:
     """Change the password of the logged-in user (requires a session, not an API key).
 
     Every access token issued before the change is revoked, including the one used for this
-    request: the client must log in again with the new password. API keys keep working.
+    request, and so is every refresh token: the client must log in again with the new
+    password. API keys keep working.
     """
-    await ChangePassword(users, hasher, reset_tokens).execute(
+    await ChangePassword(users, hasher, reset_tokens, refresh_tokens).execute(
         user_id, payload.current_password, payload.new_password
     )
 
@@ -49,7 +52,7 @@ async def forgot_password(
     background_tasks: BackgroundTasks,
     users: UserRepositoryDep,
     reset_tokens: ResetTokenRepositoryDep,
-    secrets: ResetTokenSecretsDep,
+    secrets: OpaqueTokenSecretsDep,
     emails: EmailSenderDep,
     settings: SettingsDep,
 ) -> Message:
@@ -75,12 +78,14 @@ async def reset_password(
     users: UserRepositoryDep,
     hasher: PasswordHasherDep,
     reset_tokens: ResetTokenRepositoryDep,
-    secrets: ResetTokenSecretsDep,
+    secrets: OpaqueTokenSecretsDep,
+    refresh_tokens: RefreshTokenRepositoryDep,
 ) -> None:
     """Set a new password with a token from the reset email.
 
-    Invalid, expired and already used tokens are rejected alike. Existing sessions are revoked.
+    Invalid, expired and already used tokens are rejected alike. Existing sessions (access
+    and refresh tokens) are revoked.
     """
-    await ResetPassword(users, hasher, reset_tokens, secrets).execute(
+    await ResetPassword(users, hasher, reset_tokens, secrets, refresh_tokens).execute(
         payload.token, payload.new_password
     )

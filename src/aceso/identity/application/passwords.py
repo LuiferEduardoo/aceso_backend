@@ -5,9 +5,10 @@ from aceso.identity.application.api_keys import Clock
 from aceso.identity.domain.entities import normalize_email
 from aceso.identity.domain.password_reset import PasswordResetToken
 from aceso.identity.domain.ports import (
+    OpaqueTokenSecrets,
     PasswordHasher,
     PasswordResetTokenRepository,
-    ResetTokenSecrets,
+    RefreshTokenRepository,
     UserRepository,
 )
 from aceso.shared.domain.email import EmailMessage, EmailSender
@@ -53,14 +54,17 @@ class ChangePassword:
         users: UserRepository,
         hasher: PasswordHasher,
         reset_tokens: PasswordResetTokenRepository,
+        refresh_tokens: RefreshTokenRepository,
         clock: Clock = _utcnow,
     ) -> None:
         self._users = users
         self._hasher = hasher
         self._reset_tokens = reset_tokens
+        self._refresh_tokens = refresh_tokens
         self._clock = clock
 
     async def execute(self, user_id: int, current_password: str, new_password: str) -> None:
+        """Replace the password and end every session (access and refresh tokens) of the user."""
         user = await self._users.get_by_id(user_id)
         if user is None:
             raise NotFoundError("User not found")
@@ -68,8 +72,10 @@ class ChangePassword:
             raise InvalidOperationError("Current password is incorrect")
         if self._hasher.verify(new_password, user.password_hash):
             raise InvalidOperationError("New password must differ from the current password")
-        await self._users.update_password(user_id, self._hasher.hash(new_password), self._clock())
+        now = self._clock()
+        await self._users.update_password(user_id, self._hasher.hash(new_password), now)
         await self._reset_tokens.invalidate_unused(user_id)
+        await self._refresh_tokens.revoke_all_for_user(user_id, now)
 
 
 class RequestPasswordReset:
@@ -79,7 +85,7 @@ class RequestPasswordReset:
         self,
         users: UserRepository,
         reset_tokens: PasswordResetTokenRepository,
-        secrets: ResetTokenSecrets,
+        secrets: OpaqueTokenSecrets,
         emails: EmailSender,
         reset_url: str,
         expires_in: timedelta,
@@ -117,16 +123,19 @@ class ResetPassword:
         users: UserRepository,
         hasher: PasswordHasher,
         reset_tokens: PasswordResetTokenRepository,
-        secrets: ResetTokenSecrets,
+        secrets: OpaqueTokenSecrets,
+        refresh_tokens: RefreshTokenRepository,
         clock: Clock = _utcnow,
     ) -> None:
         self._users = users
         self._hasher = hasher
         self._reset_tokens = reset_tokens
         self._secrets = secrets
+        self._refresh_tokens = refresh_tokens
         self._clock = clock
 
     async def execute(self, token: str, new_password: str) -> None:
+        """Set a new password from a reset token and end every session of the user."""
         now = self._clock()
         stored = await self._reset_tokens.get_by_hash(self._secrets.digest(token))
         if stored is None or not stored.is_usable(now):
@@ -136,3 +145,4 @@ class ResetPassword:
             raise InvalidOperationError(INVALID_RESET_TOKEN)
         await self._users.update_password(stored.user_id, self._hasher.hash(new_password), now)
         await self._reset_tokens.invalidate_unused(stored.user_id)
+        await self._refresh_tokens.revoke_all_for_user(stored.user_id, now)

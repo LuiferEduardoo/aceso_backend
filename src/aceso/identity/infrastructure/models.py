@@ -55,3 +55,25 @@ class PasswordResetTokenModel(IdMixin, TimestampMixin, Base):
     used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     __table_args__ = (CheckConstraint("length(token_hash) = 64", name="token_hash_length"),)
+
+
+class RefreshTokenModel(IdMixin, TimestampMixin, Base):
+    __tablename__ = "refresh_tokens"
+
+    user_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    # uuid4 hex shared by every token rotated from the same login.
+    family_id: Mapped[str] = mapped_column(Text, index=True)
+    # SHA-256 hex digest of the cookie value; the plaintext is never stored.
+    token_hash: Mapped[str] = mapped_column(Text, unique=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    family_expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    rotated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    __table_args__ = (
+        CheckConstraint("length(token_hash) = 64", name="token_hash_length"),
+        CheckConstraint("length(family_id) = 32", name="family_id_length"),
+        CheckConstraint("expires_at <= family_expires_at", name="expires_within_family"),
+    )

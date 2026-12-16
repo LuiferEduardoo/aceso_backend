@@ -4,7 +4,7 @@ from pathlib import Path
 from typing import Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from pydantic import field_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -19,6 +19,20 @@ class Settings(BaseSettings):
     jwt_secret: str
     jwt_algorithm: str = "HS256"
     access_token_expire_minutes: int = 60
+
+    # Rotating refresh tokens, delivered as an httpOnly cookie (see identity/api/refresh_cookie.py).
+    # Sliding idle lifetime, renewed on every rotation.
+    refresh_token_expire_days: int = Field(default=30, gt=0)
+    # Absolute lifetime of a login (token family), counted from the login itself.
+    refresh_session_max_days: int = Field(default=180, gt=0)
+    # An already rotated token presented within this window is a benign race, not theft.
+    refresh_token_reuse_grace_seconds: int = Field(default=10, ge=0)
+    refresh_cookie_name: str = Field(default="aceso_refresh", min_length=1)
+    refresh_cookie_secure: bool = True
+    refresh_cookie_samesite: Literal["lax", "strict", "none"] = "lax"
+    refresh_cookie_path: str = "/"
+    # Empty means a host-only cookie (sent back only to the API host).
+    refresh_cookie_domain: str = ""
 
     fernet_key: str = ""
 
@@ -61,6 +75,17 @@ class Settings(BaseSettings):
         if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_$-]{0,62}", value):
             raise ValueError(f"Invalid database schema name '{value}'")
         return value
+
+    @field_validator("refresh_cookie_samesite", mode="before")
+    @classmethod
+    def _lowercase_samesite(cls, value: object) -> object:
+        return value.strip().lower() if isinstance(value, str) else value
+
+    @model_validator(mode="after")
+    def _samesite_none_requires_secure(self) -> "Settings":
+        if self.refresh_cookie_samesite == "none" and not self.refresh_cookie_secure:
+            raise ValueError("REFRESH_COOKIE_SAMESITE=none requires REFRESH_COOKIE_SECURE=true")
+        return self
 
     @field_validator("timezone")
     @classmethod

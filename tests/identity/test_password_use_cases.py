@@ -8,9 +8,11 @@ from aceso.identity.application.passwords import (
     ResetPassword,
 )
 from aceso.identity.domain.entities import User
-from aceso.identity.domain.password_reset import GeneratedResetToken, PasswordResetToken
+from aceso.identity.domain.opaque_tokens import GeneratedOpaqueToken
+from aceso.identity.domain.password_reset import PasswordResetToken
 from aceso.shared.domain.email import EmailMessage
 from aceso.shared.domain.errors import InvalidOperationError
+from tests.identity.fakes import FakeRefreshTokens
 from tests.identity.test_use_cases import FakeHasher, FakeUserRepository
 
 NOW = datetime(2026, 12, 14, 12, 0, 30, 500_000, tzinfo=UTC)
@@ -49,10 +51,10 @@ class FakeSecrets:
     def __init__(self) -> None:
         self._count = 0
 
-    def generate(self) -> GeneratedResetToken:
+    def generate(self) -> GeneratedOpaqueToken:
         self._count += 1
         plaintext = f"token-{self._count}"
-        return GeneratedResetToken(plaintext=plaintext, token_hash=self.digest(plaintext))
+        return GeneratedOpaqueToken(plaintext=plaintext, token_hash=self.digest(plaintext))
 
     def digest(self, plaintext: str) -> str:
         return f"digest:{plaintext}"
@@ -82,15 +84,17 @@ def request_reset(
 
 
 def reset(users: FakeUserRepository, tokens: FakeResetTokens, now: datetime) -> ResetPassword:
-    return ResetPassword(users, FakeHasher(), tokens, FakeSecrets(), clock=lambda: now)
+    return ResetPassword(
+        users, FakeHasher(), tokens, FakeSecrets(), FakeRefreshTokens(), clock=lambda: now
+    )
 
 
 async def test_change_password_updates_hash_and_change_time(users: FakeUserRepository) -> None:
     tokens = FakeResetTokens()
     await tokens.add(PasswordResetToken(1, "digest:pending", NOW + EXPIRES_IN))
-    await ChangePassword(users, FakeHasher(), tokens, clock=lambda: NOW).execute(
-        1, "old-password", "new-password"
-    )
+    await ChangePassword(
+        users, FakeHasher(), tokens, FakeRefreshTokens(), clock=lambda: NOW
+    ).execute(1, "old-password", "new-password")
     assert users.users[1].password_hash == "hashed:new-password"
     assert users.users[1].password_changed_at == NOW
     assert tokens.tokens == {}
@@ -98,7 +102,7 @@ async def test_change_password_updates_hash_and_change_time(users: FakeUserRepos
 
 async def test_change_password_rejects_wrong_current_password(users: FakeUserRepository) -> None:
     with pytest.raises(InvalidOperationError, match="Current password is incorrect"):
-        await ChangePassword(users, FakeHasher(), FakeResetTokens()).execute(
+        await ChangePassword(users, FakeHasher(), FakeResetTokens(), FakeRefreshTokens()).execute(
             1, "wrong", "new-password"
         )
     assert users.users[1].password_hash == "hashed:old-password"
@@ -106,7 +110,7 @@ async def test_change_password_rejects_wrong_current_password(users: FakeUserRep
 
 async def test_change_password_rejects_same_password(users: FakeUserRepository) -> None:
     with pytest.raises(InvalidOperationError, match="must differ"):
-        await ChangePassword(users, FakeHasher(), FakeResetTokens()).execute(
+        await ChangePassword(users, FakeHasher(), FakeResetTokens(), FakeRefreshTokens()).execute(
             1, "old-password", "old-password"
         )
 

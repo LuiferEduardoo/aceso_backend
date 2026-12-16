@@ -15,11 +15,3 @@ class PasswordResetToken:
 
     def is_usable(self, now: datetime) -> bool:
         return self.used_at is None and now < self.expires_at
-
-
-@dataclass(frozen=True, slots=True)
-class GeneratedResetToken:
-    """A freshly generated token: the plaintext is emailed once, only the hash is stored."""
-
-    plaintext: str
-    token_hash: str

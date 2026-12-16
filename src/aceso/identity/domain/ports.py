@@ -3,7 +3,9 @@ from typing import Protocol
 
 from aceso.identity.domain.api_keys import ApiKey, GeneratedApiKey
 from aceso.identity.domain.entities import User
-from aceso.identity.domain.password_reset import GeneratedResetToken, PasswordResetToken
+from aceso.identity.domain.opaque_tokens import GeneratedOpaqueToken
+from aceso.identity.domain.password_reset import PasswordResetToken
+from aceso.identity.domain.refresh_tokens import RefreshToken
 
 
 class UserRepository(Protocol):
@@ -72,9 +74,27 @@ class PasswordResetTokenRepository(Protocol):
         ...
 
 
-class ResetTokenSecrets(Protocol):
-    """Generates password reset tokens and hashes presented ones for lookup."""
+class OpaqueTokenSecrets(Protocol):
+    """Generates opaque tokens (reset links, refresh tokens) and hashes presented ones."""
 
-    def generate(self) -> GeneratedResetToken: ...
+    def generate(self) -> GeneratedOpaqueToken: ...
 
     def digest(self, plaintext: str) -> str: ...
+
+
+class RefreshTokenRepository(Protocol):
+    async def add(self, token: RefreshToken) -> RefreshToken: ...
+
+    async def get_by_hash(self, token_hash: str) -> RefreshToken | None: ...
+
+    async def mark_rotated(self, token_id: int, rotated_at: datetime) -> bool:
+        """Mark a live token as rotated. False when it was already rotated or revoked."""
+        ...
+
+    async def revoke_family(self, family_id: str, revoked_at: datetime) -> None:
+        """Revoke every not yet revoked token of the family."""
+        ...
+
+    async def revoke_all_for_user(self, user_id: int, revoked_at: datetime) -> None:
+        """Revoke every not yet revoked token of the user (all sessions)."""
+        ...
