@@ -19,6 +19,7 @@ jobs:
       packages: write
     outputs:
       image: ${{ steps.meta.outputs.image }}
+      digest: ${{ steps.push.outputs.digest }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -38,6 +39,7 @@ jobs:
         uses: docker/setup-buildx-action@v3
 
       - name: Build and push
+        id: push
         uses: docker/build-push-action@v6
         with:
           context: .
@@ -48,71 +50,28 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-  # 2) deploy: SSH into the server, pull the package and restart the container.
-  # Only the .env lives on the server; the database is external.
+  # 2) deploy: Zefir pulls the image and replaces the container with a
+  # zero-downtime blue-green deploy (signed webhook, see Zefir's docs/deployments.md).
   deploy:
     needs: build
     runs-on: ubuntu-latest
     steps:
-      - name: SSH and deploy
-        uses: appleboy/ssh-action@v1
-        with:
-          host: ${{ secrets.SSH_HOST }}
-          username: ${{ secrets.SSH_USER }}
-          key: ${{ secrets.SSH_KEY }}
-          port: ${{ secrets.SSH_PORT || 22 }}
-          script: |
-            set -e
-            cd "${{ secrets.DEPLOY_PATH }}"
-
-            CONTAINER=aceso_app
-            IMAGE="${{ needs.build.outputs.image }}:${{ github.sha }}"
-            APP_PORT="${{ secrets.APP_PORT }}"
-            APP_PORT="${APP_PORT:-3002}"
-            GHCR_TOKEN="${{ secrets.GHCR_TOKEN }}"
-
-            # log in only when a token is set (private package); otherwise assume public
-            if [ -n "$GHCR_TOKEN" ]; then
-              echo "$GHCR_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
-            fi
-
-            if ! docker pull "$IMAGE"; then
-              echo "Could not pull the image. If the package is private, set the GHCR_TOKEN secret (PAT with read:packages); if public, check the name."
-              exit 1
-            fi
-
-            # local uploads (STORAGE_BACKEND=local) survive container replacement
-            mkdir -p uploads
-
-            docker rm -f "$CONTAINER" 2>/dev/null || true
-            docker run -d \
-              --name "$CONTAINER" \
-              --restart unless-stopped \
-              --env-file .env \
-              -e PORT=8000 \
-              -p "${APP_PORT}:8000" \
-              -v "$(pwd)/uploads:/app/uploads" \
-              "$IMAGE"
-
-            # startup applies migrations first, so wait up to 60s for /healthz.
-            # A crash shows up as a restart (--restart unless-stopped) and fails fast.
-            HEALTHY=false
-            for _ in $(seq 1 30); do
-              if curl -fsS "http://127.0.0.1:${APP_PORT}/healthz" >/dev/null 2>&1; then
-                HEALTHY=true
-                break
-              fi
-              if [ "$(docker inspect -f '{{.RestartCount}}' "$CONTAINER")" != "0" ] \
-                || [ "$(docker inspect -f '{{.State.Running}}' "$CONTAINER")" != "true" ]; then
-                break
-              fi
-              sleep 2
-            done
-            if [ "$HEALTHY" != "true" ]; then
-              echo "Health check failed. Logs:"
-              docker logs --tail 50 "$CONTAINER"
-              exit 1
-            fi
-            echo "Deployed: $IMAGE"
-
-            docker image prune -f
+      - name: Deploy with Zefir
+        env:
+          ZEFIR_URL: ${{ secrets.ZEFIR_URL }}
+          ZEFIR_WEBHOOK_SECRET: ${{ secrets.ZEFIR_WEBHOOK_SECRET }}
+          # Deploy the exact digest that was just pushed.
+          IMAGE: ${{ needs.build.outputs.image }}@${{ needs.build.outputs.digest }}
+        run: |
+          set -euo pipefail
+          body=$(printf '{"image":"%s"}' "$IMAGE")
+          ts=$(date +%s)
+          sig=$(printf '%s.%s' "$ts" "$body" \
+            | openssl dgst -sha256 -hmac "$ZEFIR_WEBHOOK_SECRET" \
+            | sed 's/^.*= //')
+          curl --fail-with-body -sS -X POST \
+            -H "Content-Type: application/json" \
+            -H "X-Zefir-Timestamp: $ts" \
+            -H "X-Zefir-Signature: sha256=$sig" \
+            --data "$body" \
+            "$ZEFIR_URL/api/v1/hooks/deploy/imported/aceso-app"
