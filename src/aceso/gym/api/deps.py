@@ -6,6 +6,7 @@ from aceso.gym.application.apply_routine import ApplyRoutine
 from aceso.gym.application.exercises import ExerciseService
 from aceso.gym.application.routines import RoutineService
 from aceso.gym.application.sessions import WorkoutSessionService
+from aceso.gym.application.weight_suggestions import WeightSuggestionService
 from aceso.gym.infrastructure.exercise_repository import SqlAlchemyExerciseRepository
 from aceso.gym.infrastructure.routine_repository import SqlAlchemyRoutineRepository
 from aceso.gym.infrastructure.session_repository import SqlAlchemyWorkoutSessionRepository
@@ -44,3 +45,14 @@ def get_apply_routine(session: SessionDep) -> ApplyRoutine:
 
 
 ApplyRoutineDep = Annotated[ApplyRoutine, Depends(get_apply_routine)]
+
+
+def get_weight_suggestion_service(session: SessionDep) -> WeightSuggestionService:
+    return WeightSuggestionService(
+        SqlAlchemyWorkoutSessionRepository(session), SqlAlchemyRoutineRepository(session)
+    )
+
+
+WeightSuggestionServiceDep = Annotated[
+    WeightSuggestionService, Depends(get_weight_suggestion_service)
+]

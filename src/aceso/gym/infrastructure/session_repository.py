@@ -4,6 +4,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from aceso.gym.domain.entities import (
+    ExerciseHistoryEntry,
     ExerciseSet,
     SessionExercise,
     SessionStatus,
@@ -125,6 +126,47 @@ class SqlAlchemyWorkoutSessionRepository:
             .order_by(WorkoutSessionModel.scheduled_date, WorkoutSessionModel.id)
         )
         return [_session_entity(m) for m in await self._session.scalars(stmt)]
+
+    async def list_exercise_history(
+        self,
+        user_id: int,
+        exercise_id: int,
+        *,
+        start: date | None,
+        end: date | None,
+        limit: int,
+        offset: int,
+    ) -> list[ExerciseHistoryEntry]:
+        stmt = (
+            select(SessionExerciseModel, WorkoutSessionModel.scheduled_date)
+            .join(WorkoutSessionModel, WorkoutSessionModel.id == SessionExerciseModel.session_id)
+            .where(
+                WorkoutSessionModel.user_id == user_id,
+                SessionExerciseModel.exercise_id == exercise_id,
+                SessionExerciseModel.sets.any(ExerciseSetModel.completed),
+            )
+            .order_by(
+                WorkoutSessionModel.scheduled_date.desc(),
+                WorkoutSessionModel.id.desc(),
+                SessionExerciseModel.position.desc(),
+            )
+            .limit(limit)
+            .offset(offset)
+        )
+        if start is not None:
+            stmt = stmt.where(WorkoutSessionModel.scheduled_date >= start)
+        if end is not None:
+            stmt = stmt.where(WorkoutSessionModel.scheduled_date <= end)
+        # Sets and intervals are eager-loaded (selectin): one extra query each for the page.
+        return [
+            ExerciseHistoryEntry(
+                session_exercise_id=model.id,
+                session_id=model.session_id,
+                scheduled_date=scheduled_date,
+                sets=[_set_entity(s) for s in model.sets if s.completed],
+            )
+            for model, scheduled_date in await self._session.execute(stmt)
+        ]
 
     async def update(self, session: WorkoutSession) -> WorkoutSession:
         assert session.id is not None

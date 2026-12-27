@@ -163,3 +163,13 @@ class WorkoutSession:
     exercises: list[SessionExercise] = field(default_factory=list)
     id: int | None = None
     created_at: datetime | None = None
+
+
+@dataclass(slots=True)
+class ExerciseHistoryEntry:
+    """What was actually performed (completed sets) of an exercise in one session."""
+
+    session_exercise_id: int
+    session_id: int
+    scheduled_date: date
+    sets: list[ExerciseSet] = field(default_factory=list)

@@ -269,6 +269,51 @@ async def test_create_session_with_nested_sets(auth_client: AsyncClient, mcp_app
     assert (updated["reps"], updated["rpe"], updated["weight_kg"]) == (10, 8, 60)
 
 
+async def test_weight_suggestion_and_history_tools(
+    auth_client: AsyncClient, mcp_app: McpApp
+) -> None:
+    mcp = await mcp_client(auth_client, ["gym:read", "gym:write"])
+    exercise = await mcp.ok("create_exercise", exercise=exercise_payload("Squat"))
+    target = {"exercise_id": exercise["id"], "target_sets": 2, "target_weight_kg": 60}
+    routine = await mcp.ok("create_routine", routine={"name": "Legs", "exercises": [target]})
+    session = await mcp.ok("apply_routine", routine_id=routine["id"], scheduled_date="2026-12-20")
+    item = session["exercises"][0]
+    assert "no weight suggestion" in await mcp.error(
+        "accept_weight_suggestion", session_exercise_id=item["id"]
+    )
+    for exercise_set, weight in zip(item["sets"], (62.5, 65), strict=True):
+        changes = {"weight_kg": weight, "completed": True}
+        await mcp.ok("update_set", set_id=exercise_set["id"], changes=changes)
+
+    [suggestion] = await mcp.ok("list_weight_suggestions", session_id=session["id"])
+    assert (suggestion["current_weight_kg"], suggestion["suggested_weight_kg"]) == (60, 62.5)
+
+    read_only = await mcp_client(auth_client, ["gym:read"])
+    names = await read_only.tool_names()
+    assert {"list_weight_suggestions", "get_exercise_history"} <= names
+    assert "accept_weight_suggestion" not in names
+    accept = {"session_exercise_id": suggestion["session_exercise_id"]}
+    assert "'gym:write'" in await read_only.error("accept_weight_suggestion", **accept)
+
+    updated = await mcp.ok("accept_weight_suggestion", **accept)
+    assert (updated["id"], updated["target_weight_kg"]) == (routine["exercises"][0]["id"], 62.5)
+    assert await mcp.ok("list_weight_suggestions", session_id=session["id"]) == []
+
+    history = await mcp.ok("get_exercise_history", exercise_id=exercise["id"], start="2026-12-01")
+    assert [[s["weight_kg"] for s in entry["sets"]] for entry in history] == [[62.5, 65]]
+    assert await mcp.ok("get_exercise_history", exercise_id=exercise["id"], end="2026-12-01") == []
+    assert await mcp.error("get_exercise_history", exercise_id=999) == "Exercise not found"
+
+
+async def test_accept_weight_suggestion_requires_asking_the_user(
+    auth_client: AsyncClient, mcp_app: McpApp
+) -> None:
+    mcp = await mcp_client(auth_client, ["gym:write"])
+    tools = {tool["name"]: tool for tool in (await mcp.rpc("tools/list"))["tools"]}
+    description = tools["accept_weight_suggestion"]["description"]
+    assert "ask the user for confirmation before calling" in description
+
+
 async def test_invalid_enum_is_a_tool_error(auth_client: AsyncClient, mcp_app: McpApp) -> None:
     mcp = await mcp_client(auth_client, ["gym:write", "gym:read"])
     message = await mcp.error(

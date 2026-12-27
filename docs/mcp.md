@@ -66,6 +66,7 @@ calendar days in the server's `TIMEZONE` (default `America/Bogota`).
 | `get_exercise` | `gym:read` | Get one exercise |
 | `create_exercise` | `gym:write` | Create an exercise |
 | `update_exercise` | `gym:write` | Update fields of an exercise |
+| `get_exercise_history` | `gym:read` | Completed sets and intervals of an exercise per session, newest first |
 | `list_routines` | `gym:read` | List routines (workout templates) |
 | `get_routine` | `gym:read` | Get one routine |
 | `create_routine` | `gym:write` | Create a routine with ordered exercises and targets |
@@ -77,6 +78,8 @@ calendar days in the server's `TIMEZONE` (default `America/Bogota`).
 | `add_session_exercise` | `gym:write` | Add an exercise to a session |
 | `add_set` | `gym:write` | Add a set to a session exercise |
 | `update_set` | `gym:write` | Update a set (and optionally replace its intervals) |
+| `list_weight_suggestions` | `gym:read` | Routine weights exceeded in at least 2 completed sets of a session |
+| `accept_weight_suggestion` | `gym:write` | Make the suggested weight the routine's target (after the user confirms) |
 
 ### Health
 

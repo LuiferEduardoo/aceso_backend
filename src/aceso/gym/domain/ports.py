@@ -3,8 +3,10 @@ from typing import Protocol
 
 from aceso.gym.domain.entities import (
     Exercise,
+    ExerciseHistoryEntry,
     ExerciseSet,
     Routine,
+    RoutineExercise,
     SessionExercise,
     WorkoutSession,
 )
@@ -33,6 +35,12 @@ class RoutineRepository(Protocol):
         """Persist name/description and replace the routine exercises."""
         ...
 
+    async def set_target_weight(
+        self, user_id: int, routine_exercise_id: int, weight_kg: float
+    ) -> RoutineExercise | None:
+        """Change only the target weight of one routine exercise; None if it is not the user's."""
+        ...
+
     async def delete(self, routine: Routine) -> None: ...
 
 
@@ -44,6 +52,19 @@ class WorkoutSessionRepository(Protocol):
     async def get(self, user_id: int, session_id: int) -> WorkoutSession | None: ...
 
     async def list_range(self, user_id: int, start: date, end: date) -> list[WorkoutSession]: ...
+
+    async def list_exercise_history(
+        self,
+        user_id: int,
+        exercise_id: int,
+        *,
+        start: date | None,
+        end: date | None,
+        limit: int,
+        offset: int,
+    ) -> list[ExerciseHistoryEntry]:
+        """Newest first; only entries with completed sets, carrying just those sets."""
+        ...
 
     async def update(self, session: WorkoutSession) -> WorkoutSession:
         """Persist the session's own fields (not its exercises)."""

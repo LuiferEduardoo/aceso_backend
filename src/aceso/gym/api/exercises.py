@@ -1,9 +1,16 @@
+from datetime import date
 from typing import Annotated
 
-from fastapi import APIRouter, File, Path, Response, UploadFile, status
+from fastapi import APIRouter, File, Path, Query, Response, UploadFile, status
 
-from aceso.gym.api.deps import ExerciseServiceDep
-from aceso.gym.api.schemas import ExerciseCreate, ExerciseRead, ExerciseUpdate
+from aceso.gym.api.deps import ExerciseServiceDep, WorkoutSessionServiceDep
+from aceso.gym.api.schemas import (
+    ExerciseCreate,
+    ExerciseHistoryEntryRead,
+    ExerciseRead,
+    ExerciseUpdate,
+)
+from aceso.gym.application.sessions import DEFAULT_HISTORY_LIMIT, MAX_HISTORY_LIMIT
 from aceso.gym.domain.entities import Exercise
 from aceso.identity.api.deps import CurrentUserIdDep, require_module_scope
 from aceso.identity.domain.api_keys import ScopeModule
@@ -41,6 +48,25 @@ async def get_exercise(
     exercise_id: ExerciseId, user_id: CurrentUserIdDep, service: ExerciseServiceDep
 ) -> ExerciseRead:
     return ExerciseRead.from_entity(await service.get(user_id, exercise_id))
+
+
+@router.get(
+    "/{exercise_id}/history",
+    summary="Completed sets (weights, intervals...) per session, newest first",
+)
+async def get_exercise_history(
+    exercise_id: ExerciseId,
+    user_id: CurrentUserIdDep,
+    service: WorkoutSessionServiceDep,
+    start: Annotated[date | None, Query(alias="from")] = None,
+    end: Annotated[date | None, Query(alias="to")] = None,
+    limit: Annotated[int, Query(ge=1, le=MAX_HISTORY_LIMIT)] = DEFAULT_HISTORY_LIMIT,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> list[ExerciseHistoryEntryRead]:
+    entries = await service.exercise_history(
+        user_id, exercise_id, start=start, end=end, limit=limit, offset=offset
+    )
+    return [ExerciseHistoryEntryRead.model_validate(e) for e in entries]
 
 
 @router.patch("/{exercise_id}")

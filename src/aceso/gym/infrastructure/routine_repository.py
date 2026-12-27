@@ -15,6 +15,10 @@ _ITEM_FIELDS = (
 )
 
 
+def _item_entity(model: RoutineExerciseModel) -> RoutineExercise:
+    return RoutineExercise(id=model.id, **{f: getattr(model, f) for f in _ITEM_FIELDS})
+
+
 def _to_entity(model: RoutineModel) -> Routine:
     return Routine(
         id=model.id,
@@ -22,10 +26,7 @@ def _to_entity(model: RoutineModel) -> Routine:
         name=model.name,
         description=model.description,
         created_at=model.created_at,
-        exercises=[
-            RoutineExercise(id=item.id, **{f: getattr(item, f) for f in _ITEM_FIELDS})
-            for item in model.items
-        ],
+        exercises=[_item_entity(item) for item in model.items],
     )
 
 
@@ -72,6 +73,21 @@ class SqlAlchemyRoutineRepository:
         model.items.extend(_to_item_model(item) for item in routine.exercises)
         await self._session.flush()
         return await self._reload(model)
+
+    async def set_target_weight(
+        self, user_id: int, routine_exercise_id: int, weight_kg: float
+    ) -> RoutineExercise | None:
+        stmt = (
+            select(RoutineExerciseModel)
+            .join(RoutineModel, RoutineModel.id == RoutineExerciseModel.routine_id)
+            .where(RoutineExerciseModel.id == routine_exercise_id, RoutineModel.user_id == user_id)
+        )
+        model = await self._session.scalar(stmt)
+        if model is None:
+            return None
+        model.target_weight_kg = weight_kg
+        await self._session.flush()
+        return _item_entity(model)
 
     async def delete(self, routine: Routine) -> None:
         assert routine.id is not None

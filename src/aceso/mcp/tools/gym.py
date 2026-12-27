@@ -8,14 +8,17 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from aceso.gym.api.schemas import (
     ExerciseCreate,
+    ExerciseHistoryEntryRead,
     ExerciseRead,
     ExerciseSetIn,
     ExerciseSetRead,
     ExerciseSetUpdate,
     ExerciseUpdate,
     RoutineCreate,
+    RoutineExerciseRead,
     RoutineRead,
     SessionExerciseRead,
+    WeightSuggestionRead,
     WorkoutSessionCreate,
     WorkoutSessionRead,
     WorkoutSessionUpdate,
@@ -23,7 +26,12 @@ from aceso.gym.api.schemas import (
 from aceso.gym.application.apply_routine import ApplyRoutine
 from aceso.gym.application.exercises import ExerciseService
 from aceso.gym.application.routines import RoutineService
-from aceso.gym.application.sessions import WorkoutSessionService
+from aceso.gym.application.sessions import (
+    DEFAULT_HISTORY_LIMIT,
+    MAX_HISTORY_LIMIT,
+    WorkoutSessionService,
+)
+from aceso.gym.application.weight_suggestions import WeightSuggestionService
 from aceso.gym.domain.entities import Exercise, Routine, WorkoutSession
 from aceso.gym.infrastructure.exercise_repository import SqlAlchemyExerciseRepository
 from aceso.gym.infrastructure.routine_repository import SqlAlchemyRoutineRepository
@@ -49,6 +57,12 @@ def _routines(session: AsyncSession) -> RoutineService:
 def _sessions(session: AsyncSession) -> WorkoutSessionService:
     return WorkoutSessionService(
         SqlAlchemyWorkoutSessionRepository(session), SqlAlchemyExerciseRepository(session)
+    )
+
+
+def _suggestions(session: AsyncSession) -> WeightSuggestionService:
+    return WeightSuggestionService(
+        SqlAlchemyWorkoutSessionRepository(session), SqlAlchemyRoutineRepository(session)
     )
 
 
@@ -90,6 +104,25 @@ def register(kit: ScopedToolkit) -> None:
         async with kit.runtime.transaction() as tx:
             exercise = await _exercises(tx.session).update(kit.user_id(), exercise_id, values)
         return ExerciseRead.from_entity(exercise)
+
+    @kit.tool(
+        Scope.GYM_READ,
+        "History of an exercise, newest first: the completed sets of each session with reps, "
+        "weights (kg), duration (s), distance (m), rpe and intervals (speed, incline, level). "
+        "Optionally between two dates; page with limit/offset.",
+    )
+    async def get_exercise_history(
+        exercise_id: Id,
+        start: FromDate | None = None,
+        end: ToDate | None = None,
+        limit: Annotated[int, Field(ge=1, le=MAX_HISTORY_LIMIT)] = DEFAULT_HISTORY_LIMIT,
+        offset: Annotated[int, Field(ge=0)] = 0,
+    ) -> list[ExerciseHistoryEntryRead]:
+        async with kit.runtime.transaction() as tx:
+            entries = await _sessions(tx.session).exercise_history(
+                kit.user_id(), exercise_id, start=start, end=end, limit=limit, offset=offset
+            )
+        return [ExerciseHistoryEntryRead.model_validate(e) for e in entries]
 
     # Routines ----------------------------------------------------------------------------
 
@@ -218,3 +251,27 @@ def register(kit: ScopedToolkit) -> None:
                 kit.user_id(), set_id, values, intervals
             )
         return ExerciseSetRead.model_validate(updated)
+
+    # Weight suggestions ------------------------------------------------------------------
+
+    @kit.tool(
+        Scope.GYM_READ,
+        "List the exercises of a session whose routine target weight the user exceeded in at "
+        "least 2 completed sets, with the current and suggested weight (kg). Check it after "
+        "sets are logged and ask the user whether to update each weight.",
+    )
+    async def list_weight_suggestions(session_id: Id) -> list[WeightSuggestionRead]:
+        async with kit.runtime.transaction() as tx:
+            suggestions = await _suggestions(tx.session).list_for_session(kit.user_id(), session_id)
+        return [WeightSuggestionRead.model_validate(s) for s in suggestions]
+
+    @kit.tool(
+        Scope.GYM_WRITE,
+        "Accept a weight suggestion: the suggested weight becomes the routine's target for that "
+        "exercise. ALWAYS ask the user for confirmation before calling this tool; if they "
+        "decline, do nothing. session_exercise_id comes from list_weight_suggestions.",
+    )
+    async def accept_weight_suggestion(session_exercise_id: Id) -> RoutineExerciseRead:
+        async with kit.runtime.transaction() as tx:
+            updated = await _suggestions(tx.session).accept(kit.user_id(), session_exercise_id)
+        return RoutineExerciseRead.model_validate(updated)

@@ -3,6 +3,7 @@ from typing import Any
 
 from aceso.gym.application.routines import ensure_exercises_owned
 from aceso.gym.domain.entities import (
+    ExerciseHistoryEntry,
     ExerciseSet,
     SessionExercise,
     SetInterval,
@@ -12,6 +13,8 @@ from aceso.gym.domain.ports import ExerciseRepository, WorkoutSessionRepository
 from aceso.shared.domain.errors import InvalidOperationError, NotFoundError
 
 MAX_CALENDAR_RANGE_DAYS = 366
+DEFAULT_HISTORY_LIMIT = 20
+MAX_HISTORY_LIMIT = 100
 SESSION_FIELDS = {"scheduled_date", "status", "started_at", "finished_at", "notes"}
 SET_FIELDS = {
     "reps",
@@ -62,6 +65,24 @@ class WorkoutSessionService:
         if (end - start).days > MAX_CALENDAR_RANGE_DAYS:
             raise InvalidOperationError(f"Range cannot exceed {MAX_CALENDAR_RANGE_DAYS} days")
         return await self._sessions.list_range(user_id, start, end)
+
+    async def exercise_history(
+        self,
+        user_id: int,
+        exercise_id: int,
+        *,
+        start: date | None = None,
+        end: date | None = None,
+        limit: int = DEFAULT_HISTORY_LIMIT,
+        offset: int = 0,
+    ) -> list[ExerciseHistoryEntry]:
+        if start is not None and end is not None and end < start:
+            raise InvalidOperationError("'to' must be on or after 'from'")
+        if await self._exercises.get(user_id, exercise_id) is None:
+            raise NotFoundError("Exercise not found")
+        return await self._sessions.list_exercise_history(
+            user_id, exercise_id, start=start, end=end, limit=limit, offset=offset
+        )
 
     async def get(self, user_id: int, session_id: int) -> WorkoutSession:
         session = await self._sessions.get(user_id, session_id)

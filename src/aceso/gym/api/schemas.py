@@ -77,6 +77,8 @@ class RoutineExerciseIn(BaseModel):
 
 
 class RoutineExerciseRead(RoutineExerciseIn):
+    model_config = ConfigDict(from_attributes=True)
+
     id: int
     position: int
 
@@ -266,3 +268,23 @@ class WorkoutSessionRead(BaseModel):
 class ApplyRoutineRequest(BaseModel):
     scheduled_date: date
     notes: str | None = None
+
+
+class ExerciseHistoryEntryRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    session_exercise_id: int
+    session_id: int
+    scheduled_date: date
+    sets: list[ExerciseSetRead] = Field(description="Completed sets only.")
+
+
+class WeightSuggestionRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    session_exercise_id: int
+    exercise_id: int
+    current_weight_kg: float | None = Field(
+        description="Target weight in the routine; null when it has none yet."
+    )
+    suggested_weight_kg: float

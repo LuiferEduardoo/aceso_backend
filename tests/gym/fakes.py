@@ -4,8 +4,10 @@ from datetime import UTC, date, datetime
 
 from aceso.gym.domain.entities import (
     Exercise,
+    ExerciseHistoryEntry,
     ExerciseSet,
     Routine,
+    RoutineExercise,
     SessionExercise,
     WorkoutSession,
 )
@@ -61,12 +63,14 @@ class FakeRoutineRepository:
     def __init__(self) -> None:
         self.items: dict[int, Routine] = {}
         self._next_id = 1
+        self._next_item_id = 1
 
     async def add(self, routine: Routine) -> Routine:
         routine = deepcopy(routine)
         routine.id, routine.created_at = self._next_id, datetime.now(UTC)
-        for index, item in enumerate(routine.exercises, start=1):
-            item.id = index
+        for item in routine.exercises:
+            item.id = self._next_item_id
+            self._next_item_id += 1
         self.items[self._next_id] = routine
         self._next_id += 1
         return deepcopy(routine)
@@ -82,6 +86,16 @@ class FakeRoutineRepository:
         assert routine.id is not None
         self.items[routine.id] = deepcopy(routine)
         return deepcopy(routine)
+
+    async def set_target_weight(
+        self, user_id: int, routine_exercise_id: int, weight_kg: float
+    ) -> RoutineExercise | None:
+        for routine in self.items.values():
+            for item in routine.exercises:
+                if item.id == routine_exercise_id and routine.user_id == user_id:
+                    item.target_weight_kg = weight_kg
+                    return deepcopy(item)
+        return None
 
     async def delete(self, routine: Routine) -> None:
         assert routine.id is not None
@@ -120,6 +134,37 @@ class FakeWorkoutSessionRepository:
             deepcopy(s)
             for s in sorted(self.items.values(), key=lambda s: s.scheduled_date)
             if s.user_id == user_id and start <= s.scheduled_date <= end
+        ]
+
+    async def list_exercise_history(
+        self,
+        user_id: int,
+        exercise_id: int,
+        *,
+        start: date | None,
+        end: date | None,
+        limit: int,
+        offset: int,
+    ) -> list[ExerciseHistoryEntry]:
+        found = [
+            (session, item)
+            for session in self.items.values()
+            for item in session.exercises
+            if session.user_id == user_id
+            and item.exercise_id == exercise_id
+            and (start is None or session.scheduled_date >= start)
+            and (end is None or session.scheduled_date <= end)
+            and any(s.completed for s in item.sets)
+        ]
+        found.sort(key=lambda e: (e[0].scheduled_date, e[0].id, e[1].position), reverse=True)
+        return [
+            ExerciseHistoryEntry(
+                session_exercise_id=item.id or 0,
+                session_id=session.id or 0,
+                scheduled_date=session.scheduled_date,
+                sets=deepcopy([s for s in item.sets if s.completed]),
+            )
+            for session, item in found[offset : offset + limit]
         ]
 
     async def update(self, session: WorkoutSession) -> WorkoutSession:
