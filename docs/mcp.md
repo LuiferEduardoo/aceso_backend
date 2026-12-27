@@ -67,6 +67,7 @@ calendar days in the server's `TIMEZONE` (default `America/Bogota`).
 | `create_exercise` | `gym:write` | Create an exercise |
 | `update_exercise` | `gym:write` | Update fields of an exercise |
 | `get_exercise_history` | `gym:read` | Completed sets and intervals of an exercise per session, newest first |
+| `set_exercise_photo` | `gym:write` | Set or replace an exercise photo from `image_url` (recommended) or `image_base64` |
 | `list_routines` | `gym:read` | List routines (workout templates) |
 | `get_routine` | `gym:read` | Get one routine |
 | `create_routine` | `gym:write` | Create a routine with ordered exercises and targets |
@@ -124,7 +125,11 @@ calendar days in the server's `TIMEZONE` (default `America/Bogota`).
 Planner writes trigger the same automatic Google Calendar sync as the REST API (when
 `GOOGLE_SYNC_ENABLED` is on and Google is connected).
 
-Not available through MCP: API key management, exercise photos, health ingest, and the
+`set_exercise_photo` accepts JPEG, PNG and WEBP up to `MAX_UPLOAD_BYTES` (5 MB by default).
+`image_url` must be a public `https` link on the default port, without credentials; private
+and internal addresses are refused and at most 3 redirects are followed.
+
+Not available through MCP: API key management, removing exercise photos, health ingest, and the
 Garmin, Strava and Google connect/sync flows. Use the REST API or the web app for those.
 
 ## Troubleshooting

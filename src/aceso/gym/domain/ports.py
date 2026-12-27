@@ -89,3 +89,9 @@ class WorkoutSessionRepository(Protocol):
         ...
 
     async def delete_set(self, user_id: int, set_id: int) -> None: ...
+
+
+class ImageDownloader(Protocol):
+    async def download(self, url: str, max_bytes: int) -> bytes:
+        """Fetch a user-supplied (untrusted) URL; implementations must prevent SSRF."""
+        ...

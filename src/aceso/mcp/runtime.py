@@ -10,10 +10,14 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from aceso.gym.api.deps import get_image_downloader
+from aceso.gym.domain.ports import ImageDownloader
 from aceso.planner.api.deps import get_google_gateway
 from aceso.planner.domain.ports import GoogleCalendarGateway
 from aceso.planner.infrastructure.google_sync_job import google_gateway
+from aceso.shared.api.deps import get_file_storage
 from aceso.shared.config import Settings, get_settings
+from aceso.shared.domain.storage import FileStorage
 from aceso.shared.infrastructure.db import get_sessionmaker
 
 logger = logging.getLogger(__name__)
@@ -59,6 +63,12 @@ class McpRuntime:
 
     def google_gateway(self) -> GoogleCalendarGateway:
         return self._provide(get_google_gateway, lambda: google_gateway(self.settings()))
+
+    def file_storage(self) -> FileStorage:
+        return self._provide(get_file_storage, lambda: get_file_storage(self.settings()))
+
+    def image_downloader(self) -> ImageDownloader:
+        return self._provide(get_image_downloader, get_image_downloader)
 
     @asynccontextmanager
     async def transaction(self) -> AsyncIterator[ToolTransaction]:

@@ -5,6 +5,7 @@ exactly what an MCP client sends to POST /mcp.
 """
 
 import asyncio
+import base64
 from collections.abc import AsyncIterator
 from itertools import count
 from typing import Any
@@ -15,9 +16,14 @@ from httpx import AsyncClient
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from aceso.gym.api.deps import get_image_downloader
 from aceso.mcp.server import McpApp
+from aceso.shared.api.deps import get_file_storage
+from aceso.shared.config import get_settings
+from aceso.shared.domain.errors import IntegrationError
 from tests.conftest import register_and_login
 from tests.gym.factories import exercise_payload
+from tests.gym.fakes import FakeStorage
 from tests.identity.test_api_keys_api import ALL_SCOPES, create_key
 from tests.planner.google_mock import FakeGoogleCalendarApi
 from tests.planner.test_google_api import connect_google, use_fake_google
@@ -312,6 +318,158 @@ async def test_accept_weight_suggestion_requires_asking_the_user(
     tools = {tool["name"]: tool for tool in (await mcp.rpc("tools/list"))["tools"]}
     description = tools["accept_weight_suggestion"]["description"]
     assert "ask the user for confirmation before calling" in description
+
+
+PNG = b"\x89PNG\r\n\x1a\n-pixels"
+JPEG = b"\xff\xd8\xff\xe0-pixels"
+WEBP = b"RIFF\x10\x00\x00\x00WEBPVP8 "
+
+
+def _b64(content: bytes) -> str:
+    return base64.b64encode(content).decode()
+
+
+class FakeImageDownloader:
+    def __init__(self, content: bytes = JPEG) -> None:
+        self.content = content
+        self.calls: list[tuple[str, int]] = []
+
+    async def download(self, url: str, max_bytes: int) -> bytes:
+        self.calls.append((url, max_bytes))
+        return self.content
+
+
+@pytest.fixture
+def downloader(app: FastAPI) -> FakeImageDownloader:
+    fake = FakeImageDownloader()
+    app.dependency_overrides[get_image_downloader] = lambda: fake
+    return fake
+
+
+async def _exercise_id(client: AsyncClient) -> int:
+    response = await client.post("/gym/exercises", json=exercise_payload("Squat"))
+    assert response.status_code == 201, response.text
+    return response.json()["id"]
+
+
+async def test_set_exercise_photo_from_base64_and_replace_it(
+    app: FastAPI, auth_client: AsyncClient, mcp_app: McpApp
+) -> None:
+    storage = FakeStorage()
+    app.dependency_overrides[get_file_storage] = lambda: storage
+    exercise_id = await _exercise_id(auth_client)
+    url = f"/gym/exercises/{exercise_id}/photo"
+    mcp = await mcp_client(auth_client, ["gym:write"])
+
+    for value, content, media_type in (
+        (_b64(PNG), PNG, "image/png"),
+        # The declared type is ignored: the bytes decide.
+        (f"data:image/png;base64,{_b64(WEBP)}", WEBP, "image/webp"),
+    ):
+        updated = await mcp.ok("set_exercise_photo", exercise_id=exercise_id, image_base64=value)
+        assert updated["image_url"] == url
+        response = await auth_client.get(url)
+        assert (response.content, response.headers["content-type"]) == (content, media_type)
+        assert list(storage.files.values()) == [content]  # the previous file is gone
+
+
+async def test_set_exercise_photo_from_url(
+    auth_client: AsyncClient, mcp_app: McpApp, downloader: FakeImageDownloader
+) -> None:
+    exercise_id = await _exercise_id(auth_client)
+    mcp = await mcp_client(auth_client, ["gym:write"])
+    image_url = "https://cdn.example.com/squat"
+    await mcp.ok("set_exercise_photo", exercise_id=exercise_id, image_url=image_url)
+    assert downloader.calls == [(image_url, get_settings().max_upload_bytes)]
+    response = await auth_client.get(f"/gym/exercises/{exercise_id}/photo")
+    assert (response.content, response.headers["content-type"]) == (JPEG, "image/jpeg")
+
+
+async def test_set_exercise_photo_rejects_invalid_input(
+    auth_client: AsyncClient, mcp_app: McpApp, downloader: FakeImageDownloader
+) -> None:
+    exercise_id = await _exercise_id(auth_client)
+    mcp = await mcp_client(auth_client, ["gym:write"])
+
+    async def error(**arguments: str) -> str:
+        return await mcp.error("set_exercise_photo", exercise_id=exercise_id, **arguments)
+
+    exactly_one = "Provide exactly one of image_url or image_base64"
+    assert await error() == exactly_one
+    assert await error(image_url="https://a.example", image_base64=_b64(PNG)) == exactly_one
+    assert downloader.calls == []
+
+    assert await error(image_base64="not base64!") == "Photo is not valid base64"
+    assert "JPEG, PNG or WEBP" in await error(image_base64=_b64(b"<svg/>"))
+    downloader.content = b"<html></html>"
+    assert "JPEG, PNG or WEBP" in await error(image_url="https://a.example/x.png")
+    assert (await auth_client.get(f"/gym/exercises/{exercise_id}/photo")).status_code == 404
+
+
+async def test_set_exercise_photo_base64_size_limit(
+    auth_client: AsyncClient, mcp_app: McpApp
+) -> None:
+    """A photo of exactly the limit fits in the request body; one more byte is refused."""
+    exercise_id = await _exercise_id(auth_client)
+    mcp = await mcp_client(auth_client, ["gym:write"])
+    largest = PNG.ljust(get_settings().max_upload_bytes, b"\0")
+    await mcp.ok("set_exercise_photo", exercise_id=exercise_id, image_base64=_b64(largest))
+    message = await mcp.error(
+        "set_exercise_photo", exercise_id=exercise_id, image_base64=_b64(largest + b"\0")
+    )
+    assert message == "Photo is too large"
+
+
+async def test_set_exercise_photo_of_another_user_downloads_nothing(
+    auth_client: AsyncClient, mcp_app: McpApp, downloader: FakeImageDownloader
+) -> None:
+    exercise_id = await _exercise_id(auth_client)
+    other = await register_and_login(auth_client, "other@example.com")
+    key = (
+        await auth_client.post(
+            "/auth/api-keys", json={"name": "Other", "scopes": ["gym:write"]}, headers=other
+        )
+    ).json()["key"]
+    mcp = McpClient(auth_client, {"Authorization": "", "X-API-Key": key})
+    for foreign_or_missing in (exercise_id, 999):
+        message = await mcp.error(
+            "set_exercise_photo", exercise_id=foreign_or_missing, image_url="https://a.example"
+        )
+        assert message == "Exercise not found"
+    assert downloader.calls == []
+
+
+async def test_set_exercise_photo_needs_the_write_scope(
+    auth_client: AsyncClient, mcp_app: McpApp, downloader: FakeImageDownloader
+) -> None:
+    exercise_id = await _exercise_id(auth_client)
+    mcp = await mcp_client(auth_client, ["gym:read"])
+    assert "set_exercise_photo" not in await mcp.tool_names()
+    message = await mcp.error(
+        "set_exercise_photo", exercise_id=exercise_id, image_url="https://a.example"
+    )
+    assert "'gym:write'" in message
+    assert downloader.calls == []
+
+
+async def test_set_exercise_photo_download_failure_keeps_the_photo(
+    app: FastAPI, auth_client: AsyncClient, mcp_app: McpApp
+) -> None:
+    exercise_id = await _exercise_id(auth_client)
+    mcp = await mcp_client(auth_client, ["gym:write"])
+    await mcp.ok("set_exercise_photo", exercise_id=exercise_id, image_base64=_b64(PNG))
+
+    class FailingDownloader:
+        async def download(self, url: str, max_bytes: int) -> bytes:
+            raise IntegrationError("Could not download the image")
+
+    app.dependency_overrides[get_image_downloader] = FailingDownloader
+    message = await mcp.error(
+        "set_exercise_photo", exercise_id=exercise_id, image_url="https://a.example"
+    )
+    assert message == "Could not download the image"
+    response = await auth_client.get(f"/gym/exercises/{exercise_id}/photo")
+    assert response.content == PNG
 
 
 async def test_invalid_enum_is_a_tool_error(auth_client: AsyncClient, mcp_app: McpApp) -> None:

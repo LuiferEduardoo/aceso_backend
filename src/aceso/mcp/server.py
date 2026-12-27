@@ -7,15 +7,21 @@ from dataclasses import dataclass
 
 from mcp.server.mcpserver import MCPServer
 from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
-from mcp.server.transport_security import TransportSecuritySettings
+from mcp.server.transport_security import (
+    DEFAULT_MAX_REQUEST_BODY_SIZE,
+    TransportSecuritySettings,
+)
 from starlette.types import ASGIApp
 
+from aceso.gym.application.exercise_photos import base64_length
 from aceso.mcp.auth import ApiKeyAuthMiddleware
 from aceso.mcp.runtime import McpRuntime
 from aceso.mcp.toolkit import ScopedToolkit, ScopeMiddleware
 from aceso.mcp.tools import gym, health, planner, running
 
 MCP_PATH = "/mcp"
+# Room for the JSON-RPC envelope around a base64 photo of the maximum size.
+ENVELOPE_BYTES = 64 * 1024
 
 INSTRUCTIONS = (
     "Aceso is the user's personal sports & health tracker: gym workouts, health metrics "
@@ -69,6 +75,10 @@ def create_mcp_app(runtime: McpRuntime) -> McpApp:
         streamable_http_path=MCP_PATH,
         stateless_http=True,
         json_response=True,
+        max_request_body_size=max(
+            DEFAULT_MAX_REQUEST_BODY_SIZE,
+            base64_length(runtime.settings().max_upload_bytes) + ENVELOPE_BYTES,
+        ),
         transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False),
     )
     session_manager = server.session_manager

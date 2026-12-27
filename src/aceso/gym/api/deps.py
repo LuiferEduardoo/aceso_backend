@@ -7,7 +7,9 @@ from aceso.gym.application.exercises import ExerciseService
 from aceso.gym.application.routines import RoutineService
 from aceso.gym.application.sessions import WorkoutSessionService
 from aceso.gym.application.weight_suggestions import WeightSuggestionService
+from aceso.gym.domain.ports import ImageDownloader
 from aceso.gym.infrastructure.exercise_repository import SqlAlchemyExerciseRepository
+from aceso.gym.infrastructure.image_downloader import HttpxImageDownloader
 from aceso.gym.infrastructure.routine_repository import SqlAlchemyRoutineRepository
 from aceso.gym.infrastructure.session_repository import SqlAlchemyWorkoutSessionRepository
 from aceso.shared.api.deps import FileStorageDep, SessionDep
@@ -18,6 +20,10 @@ def get_exercise_service(session: SessionDep, storage: FileStorageDep) -> Exerci
 
 
 ExerciseServiceDep = Annotated[ExerciseService, Depends(get_exercise_service)]
+
+
+def get_image_downloader() -> ImageDownloader:
+    return HttpxImageDownloader()
 
 
 def get_routine_service(session: SessionDep) -> RoutineService:

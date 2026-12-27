@@ -24,6 +24,7 @@ from aceso.gym.api.schemas import (
     WorkoutSessionUpdate,
 )
 from aceso.gym.application.apply_routine import ApplyRoutine
+from aceso.gym.application.exercise_photos import decode_base64_photo, detect_photo_type
 from aceso.gym.application.exercises import ExerciseService
 from aceso.gym.application.routines import RoutineService
 from aceso.gym.application.sessions import (
@@ -38,14 +39,16 @@ from aceso.gym.infrastructure.routine_repository import SqlAlchemyRoutineReposit
 from aceso.gym.infrastructure.session_repository import SqlAlchemyWorkoutSessionRepository
 from aceso.identity.domain.api_keys import Scope
 from aceso.mcp.toolkit import ScopedToolkit, reject_nulls
+from aceso.shared.domain.errors import InvalidOperationError
+from aceso.shared.domain.storage import FileStorage
 
 Id = Annotated[int, Field(ge=1)]
 FromDate = Annotated[date, Field(description="First day, inclusive (YYYY-MM-DD)")]
 ToDate = Annotated[date, Field(description="Last day, inclusive (YYYY-MM-DD)")]
 
 
-def _exercises(session: AsyncSession) -> ExerciseService:
-    return ExerciseService(SqlAlchemyExerciseRepository(session))
+def _exercises(session: AsyncSession, storage: FileStorage | None = None) -> ExerciseService:
+    return ExerciseService(SqlAlchemyExerciseRepository(session), storage)
 
 
 def _routines(session: AsyncSession) -> RoutineService:
@@ -123,6 +126,44 @@ def register(kit: ScopedToolkit) -> None:
                 kit.user_id(), exercise_id, start=start, end=end, limit=limit, offset=offset
             )
         return [ExerciseHistoryEntryRead.model_validate(e) for e in entries]
+
+    @kit.tool(
+        Scope.GYM_WRITE,
+        "Set the photo of an exercise, replacing any existing one. Give exactly one of "
+        "image_url (recommended: a public https link to the image file, downloaded by the "
+        "server) or image_base64 (small images only). Formats: JPEG, PNG or WEBP, up to "
+        f"{kit.runtime.settings().max_upload_bytes / (1024 * 1024):g} MB.",
+        destructive=True,
+    )
+    async def set_exercise_photo(
+        exercise_id: Id,
+        image_url: Annotated[
+            str | None, Field(max_length=2048, description="Public https URL of the image")
+        ] = None,
+        image_base64: Annotated[
+            str | None, Field(description="Base64 image; a data: URL is accepted too")
+        ] = None,
+    ) -> ExerciseRead:
+        if (image_url is None) == (image_base64 is None):
+            raise InvalidOperationError("Provide exactly one of image_url or image_base64")
+        user_id = kit.user_id()
+        # Ownership first (nothing is fetched for foreign ids), in its own transaction so
+        # none stays open during the download.
+        async with kit.runtime.transaction() as tx:
+            await _exercises(tx.session).get(user_id, exercise_id)
+
+        max_bytes = kit.runtime.settings().max_upload_bytes
+        if image_url is not None:
+            content = await kit.runtime.image_downloader().download(image_url, max_bytes)
+        else:
+            assert image_base64 is not None
+            content = decode_base64_photo(image_base64, max_bytes)
+        media_type = detect_photo_type(content)
+
+        async with kit.runtime.transaction() as tx:
+            service = _exercises(tx.session, kit.runtime.file_storage())
+            exercise = await service.set_photo(user_id, exercise_id, media_type, content)
+        return ExerciseRead.from_entity(exercise)
 
     # Routines ----------------------------------------------------------------------------
 
