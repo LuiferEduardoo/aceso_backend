@@ -74,9 +74,12 @@ class RoutineExercise:
 
 @dataclass(slots=True)
 class Routine:
+    """A workout template. `weekdays` (0=Monday .. 6=Sunday) are the days it is trained on."""
+
     user_id: int
     name: str
     description: str | None = None
+    weekdays: list[int] = field(default_factory=list)
     exercises: list[RoutineExercise] = field(default_factory=list)
     id: int | None = None
     created_at: datetime | None = None
@@ -163,6 +166,22 @@ class WorkoutSession:
     exercises: list[SessionExercise] = field(default_factory=list)
     id: int | None = None
     created_at: datetime | None = None
+
+
+class WeekSource(StrEnum):
+    """Where the sessions of a new week come from."""
+
+    ROUTINES = "routines"
+    PREVIOUS_WEEK = "previous_week"
+
+
+@dataclass(slots=True)
+class WeekSessions:
+    """Outcome of planning a week: what was created and how many were already there."""
+
+    week_start: date
+    created: list[WorkoutSession] = field(default_factory=list)
+    skipped_existing: int = 0
 
 
 @dataclass(slots=True)

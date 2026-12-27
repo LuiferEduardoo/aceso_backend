@@ -11,6 +11,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    SmallInteger,
     Text,
     UniqueConstraint,
     func,
@@ -61,6 +62,7 @@ class RoutineModel(IdMixin, TimestampMixin, Base):
     )
     name: Mapped[str] = mapped_column(Text)
     description: Mapped[str | None] = mapped_column(Text)
+    weekdays: Mapped[list[int]] = mapped_column(ARRAY(SmallInteger), server_default="{}")
 
     items: Mapped[list["RoutineExerciseModel"]] = relationship(
         back_populates="routine",
@@ -69,7 +71,18 @@ class RoutineModel(IdMixin, TimestampMixin, Base):
         lazy="selectin",
     )
 
-    __table_args__ = (CheckConstraint("length(name) BETWEEN 1 AND 100", name="name_length"),)
+    __table_args__ = (
+        CheckConstraint("length(name) BETWEEN 1 AND 100", name="name_length"),
+        CheckConstraint(
+            "weekdays <@ ARRAY[0, 1, 2, 3, 4, 5, 6]::smallint[]", name="weekdays_range"
+        ),
+        # CHECK cannot hold a subquery: count the distinct days one by one instead.
+        CheckConstraint(
+            "cardinality(weekdays) = "
+            + " + ".join(f"({day} = ANY (weekdays))::int" for day in range(7)),
+            name="weekdays_unique",
+        ),
+    )
 
 
 class RoutineExerciseModel(IdMixin, Base):

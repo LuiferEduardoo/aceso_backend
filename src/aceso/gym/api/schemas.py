@@ -14,7 +14,9 @@ from aceso.gym.domain.entities import (
     SessionExercise,
     SessionStatus,
     SetInterval,
+    WeekSource,
 )
+from aceso.shared.api.schemas import Weekday
 
 
 class ExerciseCreate(BaseModel):
@@ -86,12 +88,18 @@ class RoutineExerciseRead(RoutineExerciseIn):
 class RoutineCreate(BaseModel):
     name: str = Field(min_length=1, max_length=100)
     description: str | None = None
+    weekdays: list[Weekday] = Field(
+        default=[], description="Days it is usually trained on, used to plan a whole week."
+    )
     exercises: list[RoutineExerciseIn] = []
 
 
 class RoutineUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=100)
     description: str | None = None
+    weekdays: list[Weekday] | None = Field(
+        default=None, description="When present, replaces all the days; [] clears them."
+    )
     exercises: list[RoutineExerciseIn] | None = Field(
         default=None, description="When present, replaces the whole exercise list (in order)."
     )
@@ -101,6 +109,7 @@ class RoutineRead(BaseModel):
     id: int
     name: str
     description: str | None
+    weekdays: list[int] = Field(description="0=Monday .. 6=Sunday")
     exercises: list[RoutineExerciseRead]
     created_at: datetime
 
@@ -111,6 +120,7 @@ class RoutineRead(BaseModel):
             id=routine.id,
             name=routine.name,
             description=routine.description,
+            weekdays=list(routine.weekdays),
             created_at=routine.created_at,
             exercises=[
                 RoutineExerciseRead(
@@ -268,6 +278,29 @@ class WorkoutSessionRead(BaseModel):
 class ApplyRoutineRequest(BaseModel):
     scheduled_date: date
     notes: str | None = None
+
+
+class WeekSessionsCreate(BaseModel):
+    week_start: date = Field(description="Any date of the week; normalised to its Monday.")
+    source: WeekSource = Field(
+        description="'routines': each routine on its weekdays. 'previous_week': repeat the "
+        "sessions of the week before."
+    )
+    not_before: date | None = Field(
+        default=None,
+        description="Create nothing earlier than this date (the client's today, so days "
+        "already gone are not filled).",
+    )
+
+
+class WeekSessionsRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    week_start: date = Field(description="Monday of the week.")
+    created: list[WorkoutSessionRead]
+    skipped_existing: int = Field(
+        description="Sessions not created because they were already on the calendar."
+    )
 
 
 class ExerciseHistoryEntryRead(BaseModel):

@@ -320,6 +320,43 @@ async def test_accept_weight_suggestion_requires_asking_the_user(
     assert "ask the user for confirmation before calling" in description
 
 
+async def test_add_week_sessions_tool(auth_client: AsyncClient, mcp_app: McpApp) -> None:
+    mcp = await mcp_client(auth_client, ["gym:read", "gym:write"])
+    exercise = await mcp.ok("create_exercise", exercise=exercise_payload("Squat"))
+    target = {"exercise_id": exercise["id"], "target_sets": 2, "target_weight_kg": 60}
+    routine = await mcp.ok(
+        "create_routine", routine={"name": "Legs", "weekdays": [4, 0], "exercises": [target]}
+    )
+    assert routine["weekdays"] == [0, 4]
+    assert [r["weekdays"] for r in await mcp.ok("list_routines")] == [[0, 4]]
+    assert (await mcp.ok("get_routine", routine_id=routine["id"]))["weekdays"] == [0, 4]
+
+    week = {"week_start": "2026-12-24", "source": "routines", "not_before": "2026-12-22"}
+    result = await mcp.ok("add_week_sessions", **week)
+    assert (result["week_start"], result["skipped_existing"]) == ("2026-12-21", 0)
+    assert [s["scheduled_date"] for s in result["created"]] == ["2026-12-25"]
+    again = await mcp.ok("add_week_sessions", **week)
+    assert (again["created"], again["skipped_existing"]) == ([], 1)
+
+    copied = await mcp.ok("add_week_sessions", week_start="2026-12-28", source="previous_week")
+    assert [s["scheduled_date"] for s in copied["created"]] == ["2027-01-01"]
+    assert (await mcp.call("add_week_sessions", week_start="2026-12-28"))["isError"] is True
+
+    read_only = await mcp_client(auth_client, ["gym:read"])
+    assert "add_week_sessions" not in await read_only.tool_names()
+    assert "'gym:write'" in await read_only.error("add_week_sessions", **week)
+
+
+async def test_add_week_sessions_tells_the_assistant_to_ask_for_the_source(
+    auth_client: AsyncClient, mcp_app: McpApp
+) -> None:
+    mcp = await mcp_client(auth_client, ["gym:write"])
+    tools = {tool["name"]: tool for tool in (await mcp.rpc("tools/list"))["tools"]}
+    description = tools["add_week_sessions"]["description"]
+    assert "ASK them before calling" in description
+    assert "not_before as the user's current date" in description
+
+
 PNG = b"\x89PNG\r\n\x1a\n-pixels"
 JPEG = b"\xff\xd8\xff\xe0-pixels"
 WEBP = b"RIFF\x10\x00\x00\x00WEBPVP8 "

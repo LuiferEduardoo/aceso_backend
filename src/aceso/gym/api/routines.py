@@ -32,6 +32,7 @@ async def create_routine(
         user_id=user_id,
         name=payload.name,
         description=payload.description,
+        weekdays=payload.weekdays,
         exercises=[item.to_entity() for item in payload.exercises],
     )
     return RoutineRead.from_entity(await service.create(routine))
@@ -58,12 +59,15 @@ async def update_routine(
 ) -> RoutineRead:
     if "name" in payload.model_fields_set and payload.name is None:
         raise InvalidOperationError("name cannot be null")
+    if "weekdays" in payload.model_fields_set and payload.weekdays is None:
+        raise InvalidOperationError("weekdays cannot be null")
     routine = await service.update(
         user_id,
         routine_id,
         name=payload.name,
         description=payload.description,
         clear_description="description" in payload.model_fields_set,
+        weekdays=payload.weekdays,
         exercises=(
             [item.to_entity() for item in payload.exercises]
             if payload.exercises is not None

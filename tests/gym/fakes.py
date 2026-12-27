@@ -105,6 +105,7 @@ class FakeRoutineRepository:
 class FakeWorkoutSessionRepository:
     def __init__(self) -> None:
         self.items: dict[int, WorkoutSession] = {}
+        self.locks: list[int] = []
         self._ids = {"session": 0, "exercise": 0, "set": 0}
 
     def _next(self, kind: str) -> int:
@@ -124,6 +125,13 @@ class FakeWorkoutSessionRepository:
             self._assign_set_ids(item)
         self.items[session.id] = session
         return deepcopy(session)
+
+    async def add_many(self, user_id: int, sessions: list[WorkoutSession]) -> list[WorkoutSession]:
+        assert all(s.user_id == user_id for s in sessions)
+        return [await self.add(s) for s in sorted(sessions, key=lambda s: s.scheduled_date)]
+
+    async def lock_calendar(self, user_id: int) -> None:
+        self.locks.append(user_id)
 
     async def get(self, user_id: int, session_id: int) -> WorkoutSession | None:
         session = self.items.get(session_id)

@@ -68,10 +68,11 @@ calendar days in the server's `TIMEZONE` (default `America/Bogota`).
 | `update_exercise` | `gym:write` | Update fields of an exercise |
 | `get_exercise_history` | `gym:read` | Completed sets and intervals of an exercise per session, newest first |
 | `set_exercise_photo` | `gym:write` | Set or replace an exercise photo from `image_url` (recommended) or `image_base64` |
-| `list_routines` | `gym:read` | List routines (workout templates) |
+| `list_routines` | `gym:read` | List routines (workout templates) with their weekdays |
 | `get_routine` | `gym:read` | Get one routine |
-| `create_routine` | `gym:write` | Create a routine with ordered exercises and targets |
+| `create_routine` | `gym:write` | Create a routine with ordered exercises, targets and optional weekdays |
 | `apply_routine` | `gym:write` | Schedule a planned session from a routine on a date |
+| `add_week_sessions` | `gym:write` | Plan a whole week from the routines' weekdays or by repeating the previous week |
 | `list_sessions` | `gym:read` | Workout calendar between two dates |
 | `get_session` | `gym:read` | Get a session with exercises, sets and intervals |
 | `create_session` | `gym:write` | Create a session, optionally with nested exercises/sets/intervals |
@@ -124,6 +125,17 @@ calendar days in the server's `TIMEZONE` (default `America/Bogota`).
 
 Planner writes trigger the same automatic Google Calendar sync as the REST API (when
 `GOOGLE_SYNC_ENABLED` is on and Google is connected).
+
+`add_week_sessions` takes any date of the week (`week_start`), a `source` and an optional
+`not_before` (your current date, so days already gone are not filled):
+
+- `routines`: one session per routine and weekday (0 = Monday .. 6 = Sunday) set on the routine.
+- `previous_week`: the sessions of the week before, on the same weekdays. Those from a routine
+  use its current targets; the others copy their exercises and sets as pending.
+
+Sessions already on the calendar are never duplicated, so it is safe to repeat; the result says
+what was created and how many already existed (`skipped_existing`). The assistant should ask
+which source to use if you did not say.
 
 `set_exercise_photo` accepts JPEG, PNG and WEBP up to `MAX_UPLOAD_BYTES` (5 MB by default).
 `image_url` must be a public `https` link on the default port, without credentials; private

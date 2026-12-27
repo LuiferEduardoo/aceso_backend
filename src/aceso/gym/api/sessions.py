@@ -3,7 +3,11 @@ from typing import Annotated
 
 from fastapi import APIRouter, Path, Query, status
 
-from aceso.gym.api.deps import WeightSuggestionServiceDep, WorkoutSessionServiceDep
+from aceso.gym.api.deps import (
+    AddWeekSessionsDep,
+    WeightSuggestionServiceDep,
+    WorkoutSessionServiceDep,
+)
 from aceso.gym.api.schemas import (
     ExerciseSetIn,
     ExerciseSetRead,
@@ -11,6 +15,8 @@ from aceso.gym.api.schemas import (
     RoutineExerciseRead,
     SessionExerciseAdd,
     SessionExerciseRead,
+    WeekSessionsCreate,
+    WeekSessionsRead,
     WeightSuggestionRead,
     WorkoutSessionCreate,
     WorkoutSessionRead,
@@ -61,6 +67,17 @@ async def create_session(
         **payload.model_dump(exclude={"exercises"}),
     )
     return WorkoutSessionRead.model_validate(await service.create(session))
+
+
+# Declared before the "/{session_id}" routes so "week" is never taken for a session id.
+@sessions_router.post(
+    "/week", summary="Plan a week from the routines' weekdays or by repeating the previous week"
+)
+async def add_week_sessions(
+    payload: WeekSessionsCreate, user_id: CurrentUserIdDep, use_case: AddWeekSessionsDep
+) -> WeekSessionsRead:
+    result = await use_case.execute(user_id, payload.week_start, payload.source, payload.not_before)
+    return WeekSessionsRead.model_validate(result)
 
 
 @sessions_router.get("/{session_id}")

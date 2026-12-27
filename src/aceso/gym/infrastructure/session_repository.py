@@ -1,6 +1,6 @@
 from datetime import date
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from aceso.gym.domain.entities import (
@@ -91,26 +91,50 @@ def _exercise_model(item: SessionExercise) -> SessionExerciseModel:
     )
 
 
+def _session_model(session: WorkoutSession) -> WorkoutSessionModel:
+    return WorkoutSessionModel(
+        user_id=session.user_id,
+        scheduled_date=session.scheduled_date,
+        status=SessionStatus(session.status).value,
+        routine_id=session.routine_id,
+        started_at=session.started_at,
+        finished_at=session.finished_at,
+        notes=session.notes,
+        items=[_exercise_model(e) for e in session.exercises],
+    )
+
+
 class SqlAlchemyWorkoutSessionRepository:
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
 
     async def add(self, session: WorkoutSession) -> WorkoutSession:
-        model = WorkoutSessionModel(
-            user_id=session.user_id,
-            scheduled_date=session.scheduled_date,
-            status=SessionStatus(session.status).value,
-            routine_id=session.routine_id,
-            started_at=session.started_at,
-            finished_at=session.finished_at,
-            notes=session.notes,
-            items=[_exercise_model(e) for e in session.exercises],
-        )
+        model = _session_model(session)
         self._session.add(model)
         await self._session.flush()
         loaded = await self._load_session(session.user_id, model.id)
         assert loaded is not None
         return _session_entity(loaded)
+
+    async def add_many(self, user_id: int, sessions: list[WorkoutSession]) -> list[WorkoutSession]:
+        models = [_session_model(s) for s in sessions]
+        self._session.add_all(models)
+        await self._session.flush()
+        stmt = (
+            select(WorkoutSessionModel)
+            .where(
+                WorkoutSessionModel.user_id == user_id,
+                WorkoutSessionModel.id.in_([m.id for m in models]),
+            )
+            .order_by(WorkoutSessionModel.scheduled_date, WorkoutSessionModel.id)
+            .execution_options(populate_existing=True)
+        )
+        return [_session_entity(m) for m in await self._session.scalars(stmt)]
+
+    async def lock_calendar(self, user_id: int) -> None:
+        # Transaction-level advisory lock: PostgreSQL releases it on commit or rollback.
+        key = func.hashtextextended(f"gym_calendar:{user_id}", 0)
+        await self._session.execute(select(func.pg_advisory_xact_lock(key)))
 
     async def get(self, user_id: int, session_id: int) -> WorkoutSession | None:
         model = await self._load_session(user_id, session_id)

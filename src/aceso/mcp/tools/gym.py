@@ -18,6 +18,7 @@ from aceso.gym.api.schemas import (
     RoutineExerciseRead,
     RoutineRead,
     SessionExerciseRead,
+    WeekSessionsRead,
     WeightSuggestionRead,
     WorkoutSessionCreate,
     WorkoutSessionRead,
@@ -32,8 +33,9 @@ from aceso.gym.application.sessions import (
     MAX_HISTORY_LIMIT,
     WorkoutSessionService,
 )
+from aceso.gym.application.week_sessions import AddWeekSessions
 from aceso.gym.application.weight_suggestions import WeightSuggestionService
-from aceso.gym.domain.entities import Exercise, Routine, WorkoutSession
+from aceso.gym.domain.entities import Exercise, Routine, WeekSource, WorkoutSession
 from aceso.gym.infrastructure.exercise_repository import SqlAlchemyExerciseRepository
 from aceso.gym.infrastructure.routine_repository import SqlAlchemyRoutineRepository
 from aceso.gym.infrastructure.session_repository import SqlAlchemyWorkoutSessionRepository
@@ -167,7 +169,11 @@ def register(kit: ScopedToolkit) -> None:
 
     # Routines ----------------------------------------------------------------------------
 
-    @kit.tool(Scope.GYM_READ, "List the user's routines (workout templates) with their exercises.")
+    @kit.tool(
+        Scope.GYM_READ,
+        "List the user's routines (workout templates) with their exercises and the weekdays "
+        "they are trained on (0=Monday .. 6=Sunday; empty when not set).",
+    )
     async def list_routines() -> list[RoutineRead]:
         async with kit.runtime.transaction() as tx:
             routines = await _routines(tx.session).list_all(kit.user_id())
@@ -182,7 +188,8 @@ def register(kit: ScopedToolkit) -> None:
     @kit.tool(
         Scope.GYM_WRITE,
         "Create a routine: an ordered list of the user's exercises with optional targets "
-        "(sets, reps, weight in kg, duration in seconds).",
+        "(sets, reps, weight in kg, duration in seconds), and optionally the weekdays it is "
+        "trained on (0=Monday .. 6=Sunday), which add_week_sessions uses.",
     )
     async def create_routine(routine: RoutineCreate) -> RoutineRead:
         async with kit.runtime.transaction() as tx:
@@ -191,6 +198,7 @@ def register(kit: ScopedToolkit) -> None:
                     user_id=kit.user_id(),
                     name=routine.name,
                     description=routine.description,
+                    weekdays=routine.weekdays,
                     exercises=[item.to_entity() for item in routine.exercises],
                 )
             )
@@ -211,6 +219,33 @@ def register(kit: ScopedToolkit) -> None:
             )
             session = await use_case.execute(kit.user_id(), routine_id, scheduled_date, notes)
         return WorkoutSessionRead.model_validate(session)
+
+    @kit.tool(
+        Scope.GYM_WRITE,
+        "Plan a whole week of workout sessions at once. source='routines' schedules each "
+        "routine on its weekdays; source='previous_week' repeats the sessions of the week "
+        "before (routines are re-applied with their current target weights). If the user did "
+        "not say which source to use, ASK them before calling this tool. Always pass "
+        "not_before as the user's current date so days already gone are not filled. Sessions "
+        "already on the calendar are not duplicated: skipped_existing counts them. An empty "
+        "`created` is not an error.",
+    )
+    async def add_week_sessions(
+        week_start: Annotated[
+            date, Field(description="Any date of the week to plan (weeks start on Monday)")
+        ],
+        source: WeekSource,
+        not_before: Annotated[
+            date | None, Field(description="The user's today: nothing is created before it")
+        ] = None,
+    ) -> WeekSessionsRead:
+        async with kit.runtime.transaction() as tx:
+            use_case = AddWeekSessions(
+                SqlAlchemyRoutineRepository(tx.session),
+                SqlAlchemyWorkoutSessionRepository(tx.session),
+            )
+            result = await use_case.execute(kit.user_id(), week_start, source, not_before)
+        return WeekSessionsRead.model_validate(result)
 
     # Workout sessions --------------------------------------------------------------------
 

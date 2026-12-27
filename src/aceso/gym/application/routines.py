@@ -1,6 +1,6 @@
 from aceso.gym.domain.entities import Routine, RoutineExercise
 from aceso.gym.domain.ports import ExerciseRepository, RoutineRepository
-from aceso.shared.domain.errors import NotFoundError
+from aceso.shared.domain.errors import InvalidOperationError, NotFoundError
 
 
 async def ensure_exercises_owned(
@@ -17,6 +17,12 @@ def _with_positions(items: list[RoutineExercise]) -> list[RoutineExercise]:
     return items
 
 
+def _valid_weekdays(weekdays: list[int]) -> list[int]:
+    if any(not 0 <= day <= 6 for day in weekdays):
+        raise InvalidOperationError("weekdays must be between 0 (Monday) and 6 (Sunday)")
+    return sorted(set(weekdays))
+
+
 class RoutineService:
     def __init__(self, routines: RoutineRepository, exercises: ExerciseRepository) -> None:
         self._routines = routines
@@ -27,6 +33,7 @@ class RoutineService:
             self._exercises, routine.user_id, {e.exercise_id for e in routine.exercises}
         )
         routine.exercises = _with_positions(routine.exercises)
+        routine.weekdays = _valid_weekdays(routine.weekdays)
         return await self._routines.add(routine)
 
     async def list_all(self, user_id: int) -> list[Routine]:
@@ -46,6 +53,7 @@ class RoutineService:
         name: str | None = None,
         description: str | None = None,
         clear_description: bool = False,
+        weekdays: list[int] | None = None,
         exercises: list[RoutineExercise] | None = None,
     ) -> Routine:
         routine = await self.get(user_id, routine_id)
@@ -53,6 +61,8 @@ class RoutineService:
             routine.name = name
         if description is not None or clear_description:
             routine.description = description
+        if weekdays is not None:
+            routine.weekdays = _valid_weekdays(weekdays)
         if exercises is not None:
             await ensure_exercises_owned(
                 self._exercises, user_id, {e.exercise_id for e in exercises}

@@ -1,5 +1,4 @@
 from datetime import date, datetime, time
-from typing import Annotated
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
@@ -12,8 +11,7 @@ from aceso.planner.domain.entities import (
     TaskPriority,
     TaskStatus,
 )
-
-Weekday = Annotated[int, Field(ge=0, le=6, description="0=Monday .. 6=Sunday")]
+from aceso.shared.api.schemas import Weekday
 
 
 class HabitCreate(BaseModel):

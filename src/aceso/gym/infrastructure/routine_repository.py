@@ -25,6 +25,7 @@ def _to_entity(model: RoutineModel) -> Routine:
         user_id=model.user_id,
         name=model.name,
         description=model.description,
+        weekdays=list(model.weekdays),
         created_at=model.created_at,
         exercises=[_item_entity(item) for item in model.items],
     )
@@ -43,6 +44,7 @@ class SqlAlchemyRoutineRepository:
             user_id=routine.user_id,
             name=routine.name,
             description=routine.description,
+            weekdays=list(routine.weekdays),
             items=[_to_item_model(item) for item in routine.exercises],
         )
         self._session.add(model)
@@ -67,6 +69,7 @@ class SqlAlchemyRoutineRepository:
         assert model is not None
         model.name = routine.name
         model.description = routine.description
+        model.weekdays = list(routine.weekdays)
         # Delete old rows first so (routine_id, position) stays unique.
         model.items.clear()
         await self._session.flush()

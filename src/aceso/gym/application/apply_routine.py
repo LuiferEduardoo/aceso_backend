@@ -2,6 +2,7 @@ from datetime import date
 
 from aceso.gym.domain.entities import (
     ExerciseSet,
+    Routine,
     RoutineExercise,
     SessionExercise,
     WorkoutSession,
@@ -29,6 +30,27 @@ def _planned_sets(item: RoutineExercise) -> list[ExerciseSet]:
     ]
 
 
+def plan_from_routine(
+    routine: Routine, scheduled_date: date, notes: str | None = None
+) -> WorkoutSession:
+    """A planned session (not saved yet) with the routine's exercises and current targets."""
+    return WorkoutSession(
+        user_id=routine.user_id,
+        scheduled_date=scheduled_date,
+        routine_id=routine.id,
+        notes=notes,
+        exercises=[
+            SessionExercise(
+                exercise_id=item.exercise_id,
+                position=position,
+                notes=item.notes,
+                sets=_planned_sets(item),
+            )
+            for position, item in enumerate(routine.exercises, start=1)
+        ],
+    )
+
+
 class ApplyRoutine:
     """Schedule a workout session on a date from a routine, pre-filling its target sets."""
 
@@ -42,19 +64,4 @@ class ApplyRoutine:
         routine = await self._routines.get(user_id, routine_id)
         if routine is None:
             raise NotFoundError("Routine not found")
-        session = WorkoutSession(
-            user_id=user_id,
-            scheduled_date=scheduled_date,
-            routine_id=routine.id,
-            notes=notes,
-            exercises=[
-                SessionExercise(
-                    exercise_id=item.exercise_id,
-                    position=position,
-                    notes=item.notes,
-                    sets=_planned_sets(item),
-                )
-                for position, item in enumerate(routine.exercises, start=1)
-            ],
-        )
-        return await self._sessions.add(session)
+        return await self._sessions.add(plan_from_routine(routine, scheduled_date, notes))

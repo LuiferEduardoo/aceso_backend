@@ -32,7 +32,7 @@ class RoutineRepository(Protocol):
     async def list_all(self, user_id: int) -> list[Routine]: ...
 
     async def update(self, routine: Routine) -> Routine:
-        """Persist name/description and replace the routine exercises."""
+        """Persist name/description/weekdays and replace the routine exercises."""
         ...
 
     async def set_target_weight(
@@ -47,6 +47,14 @@ class RoutineRepository(Protocol):
 class WorkoutSessionRepository(Protocol):
     async def add(self, session: WorkoutSession) -> WorkoutSession:
         """Insert the session with its nested exercises, sets and intervals."""
+        ...
+
+    async def add_many(self, user_id: int, sessions: list[WorkoutSession]) -> list[WorkoutSession]:
+        """Insert the user's sessions like `add`; returned by date, then insertion order."""
+        ...
+
+    async def lock_calendar(self, user_id: int) -> None:
+        """Make concurrent bulk planning for the same user wait until this transaction ends."""
         ...
 
     async def get(self, user_id: int, session_id: int) -> WorkoutSession | None: ...
