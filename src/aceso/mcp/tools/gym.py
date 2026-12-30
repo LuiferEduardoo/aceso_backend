@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from aceso.gym.api.presenters import ExercisePresenter
 from aceso.gym.api.schemas import (
+    AcceptedWeightRead,
     CatalogSearchRead,
     ExerciseCreate,
     ExerciseHistoryEntryRead,
@@ -17,7 +18,6 @@ from aceso.gym.api.schemas import (
     ExerciseSetUpdate,
     ExerciseUpdate,
     RoutineCreate,
-    RoutineExerciseRead,
     RoutineRead,
     SessionExerciseRead,
     WeekSessionsRead,
@@ -91,7 +91,9 @@ def _sessions(session: AsyncSession) -> WorkoutSessionService:
 
 def _suggestions(session: AsyncSession) -> WeightSuggestionService:
     return WeightSuggestionService(
-        SqlAlchemyWorkoutSessionRepository(session), SqlAlchemyRoutineRepository(session)
+        SqlAlchemyWorkoutSessionRepository(session),
+        SqlAlchemyRoutineRepository(session),
+        SqlAlchemyExerciseRepository(session),
     )
 
 
@@ -419,9 +421,11 @@ def register(kit: ScopedToolkit) -> None:
 
     @kit.tool(
         Scope.GYM_READ,
-        "List the exercises of a session whose routine target weight the user exceeded in at "
-        "least 2 completed sets, with the current and suggested weight (kg). Check it after "
-        "sets are logged and ask the user whether to update each weight.",
+        "List the exercises of a session where the user exceeded the current weight in at least 2 "
+        "completed sets, with the current and suggested weight (kg). The current weight is the "
+        "routine's target or, when no routine plans the exercise, its working weight (or the one "
+        "reached in its previous session). Check it after sets are logged and ask the user "
+        "whether to update each weight.",
     )
     async def list_weight_suggestions(session_id: Id) -> list[WeightSuggestionRead]:
         async with kit.runtime.transaction() as tx:
@@ -430,11 +434,13 @@ def register(kit: ScopedToolkit) -> None:
 
     @kit.tool(
         Scope.GYM_WRITE,
-        "Accept a weight suggestion: the suggested weight becomes the routine's target for that "
-        "exercise. ALWAYS ask the user for confirmation before calling this tool; if they "
-        "decline, do nothing. session_exercise_id comes from list_weight_suggestions.",
+        "Accept a weight suggestion. `target` tells what changes: the routine's target weight, or "
+        "the exercise's working weight; the latter also raises the pending sets at the previous "
+        "weight in later planned sessions. ALWAYS ask the user for confirmation before calling "
+        "this tool; if they decline, do nothing. session_exercise_id comes from "
+        "list_weight_suggestions.",
     )
-    async def accept_weight_suggestion(session_exercise_id: Id) -> RoutineExerciseRead:
+    async def accept_weight_suggestion(session_exercise_id: Id) -> AcceptedWeightRead:
         async with kit.runtime.transaction() as tx:
-            updated = await _suggestions(tx.session).accept(kit.user_id(), session_exercise_id)
-        return RoutineExerciseRead.model_validate(updated)
+            accepted = await _suggestions(tx.session).accept(kit.user_id(), session_exercise_id)
+        return AcceptedWeightRead.model_validate(accepted)

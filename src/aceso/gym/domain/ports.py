@@ -1,3 +1,4 @@
+from collections.abc import Collection
 from datetime import date
 from typing import Protocol
 
@@ -83,6 +84,22 @@ class WorkoutSessionRepository(Protocol):
         offset: int,
     ) -> list[ExerciseHistoryEntry]:
         """Newest first; only entries with completed sets, carrying just those sets."""
+        ...
+
+    async def previous_weights(
+        self, session: WorkoutSession, exercise_ids: Collection[int], min_sets: int
+    ) -> dict[int, list[float]]:
+        """Weights of each exercise's completed sets in the last earlier session of the user.
+
+        Only sessions with at least `min_sets` weighted completed sets of the exercise count;
+        exercises without one are left out.
+        """
+        ...
+
+    async def replace_planned_weight(
+        self, after: WorkoutSession, exercise_id: int, old_weight_kg: float, new_weight_kg: float
+    ) -> None:
+        """Change the pending sets at the old weight in the user's later planned sessions."""
         ...
 
     async def update(self, session: WorkoutSession) -> WorkoutSession:

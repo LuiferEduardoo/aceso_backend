@@ -1,3 +1,4 @@
+from collections.abc import Collection
 from copy import deepcopy
 from dataclasses import replace
 from datetime import UTC, date, datetime
@@ -9,6 +10,7 @@ from aceso.gym.domain.entities import (
     Routine,
     RoutineExercise,
     SessionExercise,
+    SessionStatus,
     WorkoutSession,
 )
 
@@ -102,6 +104,10 @@ class FakeRoutineRepository:
         self.items.pop(routine.id, None)
 
 
+def _calendar_order(session: WorkoutSession) -> tuple[date, int]:
+    return session.scheduled_date, session.id or 0
+
+
 class FakeWorkoutSessionRepository:
     def __init__(self) -> None:
         self.items: dict[int, WorkoutSession] = {}
@@ -174,6 +180,45 @@ class FakeWorkoutSessionRepository:
             )
             for session, item in found[offset : offset + limit]
         ]
+
+    async def previous_weights(
+        self, session: WorkoutSession, exercise_ids: Collection[int], min_sets: int
+    ) -> dict[int, list[float]]:
+        found: dict[int, list[float]] = {}
+        for earlier in sorted(self.items.values(), key=_calendar_order):
+            if earlier.user_id != session.user_id or _calendar_order(earlier) >= _calendar_order(
+                session
+            ):
+                continue
+            for exercise_id in exercise_ids:
+                weights = [
+                    s.weight_kg
+                    for item in earlier.exercises
+                    for s in item.sets
+                    if item.exercise_id == exercise_id and s.completed and s.weight_kg is not None
+                ]
+                if len(weights) >= min_sets:
+                    found[exercise_id] = weights
+        return found
+
+    async def replace_planned_weight(
+        self, after: WorkoutSession, exercise_id: int, old_weight_kg: float, new_weight_kg: float
+    ) -> None:
+        for session in self.items.values():
+            if (
+                session.user_id != after.user_id
+                or session.status != SessionStatus.PLANNED
+                or _calendar_order(session) <= _calendar_order(after)
+            ):
+                continue
+            for item in session.exercises:
+                for s in item.sets:
+                    if (
+                        item.exercise_id == exercise_id
+                        and not s.completed
+                        and s.weight_kg == old_weight_kg
+                    ):
+                        s.weight_kg = new_weight_kg
 
     async def update(self, session: WorkoutSession) -> WorkoutSession:
         assert session.id is not None

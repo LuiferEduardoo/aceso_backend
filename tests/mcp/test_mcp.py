@@ -302,13 +302,39 @@ async def test_weight_suggestion_and_history_tools(
     assert "'gym:write'" in await read_only.error("accept_weight_suggestion", **accept)
 
     updated = await mcp.ok("accept_weight_suggestion", **accept)
-    assert (updated["id"], updated["target_weight_kg"]) == (routine["exercises"][0]["id"], 62.5)
+    assert (updated["target"], updated["target_weight_kg"]) == ("routine", 62.5)
+    [saved] = (await mcp.ok("get_routine", routine_id=routine["id"]))["exercises"]
+    assert saved["target_weight_kg"] == 62.5
     assert await mcp.ok("list_weight_suggestions", session_id=session["id"]) == []
 
     history = await mcp.ok("get_exercise_history", exercise_id=exercise["id"], start="2026-12-01")
     assert [[s["weight_kg"] for s in entry["sets"]] for entry in history] == [[62.5, 65]]
     assert await mcp.ok("get_exercise_history", exercise_id=exercise["id"], end="2026-12-01") == []
     assert await mcp.error("get_exercise_history", exercise_id=999) == "Exercise not found"
+
+
+async def test_weight_suggestion_without_routine(auth_client: AsyncClient, mcp_app: McpApp) -> None:
+    mcp = await mcp_client(auth_client, ["gym:read", "gym:write"])
+    exercise = await mcp.ok("create_exercise", exercise=exercise_payload("Squat"))
+    changes = {"working_weight_kg": 60}
+    updated = await mcp.ok("update_exercise", exercise_id=exercise["id"], changes=changes)
+    assert updated["working_weight_kg"] == 60
+    sets = [{"reps": 5, "weight_kg": 65, "completed": True}] * 2
+    session = await mcp.ok(
+        "create_session",
+        session={
+            "scheduled_date": "2026-12-29",
+            "exercises": [{"exercise_id": exercise["id"], "sets": sets}],
+        },
+    )
+    [suggestion] = await mcp.ok("list_weight_suggestions", session_id=session["id"])
+    assert (suggestion["target"], suggestion["current_weight_kg"]) == ("exercise", 60)
+    accepted = await mcp.ok(
+        "accept_weight_suggestion", session_exercise_id=suggestion["session_exercise_id"]
+    )
+    assert (accepted["target"], accepted["target_weight_kg"]) == ("exercise", 65)
+    exercise = await mcp.ok("get_exercise", exercise_id=exercise["id"])
+    assert exercise["working_weight_kg"] == 65
 
 
 async def test_accept_weight_suggestion_requires_asking_the_user(

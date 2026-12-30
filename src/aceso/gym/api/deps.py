@@ -100,7 +100,9 @@ AddWeekSessionsDep = Annotated[AddWeekSessions, Depends(get_add_week_sessions)]
 
 def get_weight_suggestion_service(session: SessionDep) -> WeightSuggestionService:
     return WeightSuggestionService(
-        SqlAlchemyWorkoutSessionRepository(session), SqlAlchemyRoutineRepository(session)
+        SqlAlchemyWorkoutSessionRepository(session),
+        SqlAlchemyRoutineRepository(session),
+        SqlAlchemyExerciseRepository(session),
     )
 
 

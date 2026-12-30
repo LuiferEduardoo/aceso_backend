@@ -83,8 +83,8 @@ calendar days in the server's `TIMEZONE` (default `America/Bogota`).
 | `add_session_exercise` | `gym:write` | Add an exercise to a session |
 | `add_set` | `gym:write` | Add a set to a session exercise |
 | `update_set` | `gym:write` | Update a set (and optionally replace its intervals) |
-| `list_weight_suggestions` | `gym:read` | Routine weights exceeded in at least 2 completed sets of a session |
-| `accept_weight_suggestion` | `gym:write` | Make the suggested weight the routine's target (after the user confirms) |
+| `list_weight_suggestions` | `gym:read` | Weights exceeded in at least 2 completed sets of a session, against the routine or the exercise |
+| `accept_weight_suggestion` | `gym:write` | Save the suggested weight in the routine or the exercise (after the user confirms) |
 
 ### Health
 
@@ -139,6 +139,11 @@ Planner writes trigger the same automatic Google Calendar sync as the REST API (
 Sessions already on the calendar are never duplicated, so it is safe to repeat; the result says
 what was created and how many already existed (`skipped_existing`). The assistant should ask
 which source to use if you did not say.
+
+Weight suggestions compare a session with its routine. When no routine plans the exercise they
+use its `working_weight_kg` or, if it has none, the weight reached in its previous session; the
+suggestion's `target` says which (`routine` or `exercise`). Accepting one for an exercise also
+raises the pending sets that were at the previous weight in later planned sessions.
 
 The exercise catalog is shared and read-only; `search_exercise_catalog` tells which of your
 exercises is already linked to each entry (`linked_exercise`). The assistant should look at

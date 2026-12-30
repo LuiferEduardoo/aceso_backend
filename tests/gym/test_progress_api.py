@@ -77,6 +77,7 @@ async def test_weight_suggestion_flow(auth_client: AsyncClient) -> None:
         {
             "session_exercise_id": squat["id"],
             "exercise_id": squat["exercise_id"],
+            "target": "routine",
             "current_weight_kg": 60,
             "suggested_weight_kg": 62.5,
         }
@@ -87,7 +88,12 @@ async def test_weight_suggestion_flow(auth_client: AsyncClient) -> None:
     response = await auth_client.post(accept_url)
     assert response.status_code == 200, response.text
     expected = {**routine["exercises"][0], "target_weight_kg": 62.5}
-    assert response.json() == expected
+    assert response.json() == {
+        "session_exercise_id": squat["id"],
+        "exercise_id": squat["exercise_id"],
+        "target": "routine",
+        "target_weight_kg": 62.5,
+    }
     # Same rows, only the weight changed.
     assert (await auth_client.get(routine_url)).json()["exercises"] == [
         expected,
@@ -95,6 +101,107 @@ async def test_weight_suggestion_flow(auth_client: AsyncClient) -> None:
     ]
     assert (await auth_client.get(url)).json() == []
     assert (await auth_client.post(accept_url)).status_code == 422
+
+
+async def _suggestions(client: AsyncClient, session: dict[str, Any]) -> list[dict[str, Any]]:
+    response = await client.get(f"/gym/sessions/{session['id']}/weight-suggestions")
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+async def test_sessions_without_routine_use_the_exercise_weight(auth_client: AsyncClient) -> None:
+    """Regression: 3 sets at 10 kg last week and 3 at 12.5 kg now gave no suggestion."""
+    raise_, bench = await _exercise(auth_client, "Calf raise"), await _exercise(auth_client, "B")
+    await _log(auth_client, "2026-12-15", (raise_, [_lift(9)] * 3), (bench, [_lift(40)] * 2))
+    await _log(
+        auth_client,
+        "2026-12-22",
+        (raise_, [_lift(8), _lift(10), _lift(10), _lift(10)]),
+        (bench, [_lift(80), _lift(80, completed=False)]),
+    )
+    session = await _log(
+        auth_client, "2026-12-29", (raise_, [_lift(12.5)] * 3), (bench, [_lift(45)] * 2)
+    )
+    pending = [_lift(w, completed=False) for w in (5, 10, 10)]
+    same_day = await _log(auth_client, "2026-12-29", (raise_, pending))
+    later = await _log(auth_client, "2027-01-05", (raise_, [*pending, _lift(10)]), (bench, pending))
+
+    items = session["exercises"]
+    calf, press = await _suggestions(auth_client, session)
+    assert calf == {
+        "session_exercise_id": items[0]["id"],
+        "exercise_id": raise_,
+        "target": "exercise",
+        "current_weight_kg": 10,
+        "suggested_weight_kg": 12.5,
+    }
+    # The latest session with two completed sets, not the one with a single heavier set.
+    assert (press["current_weight_kg"], press["suggested_weight_kg"]) == (40, 45)
+
+    accept_url = f"/gym/session-exercises/{items[0]['id']}/weight-suggestion/accept"
+    response = await auth_client.post(accept_url)
+    assert response.status_code == 200, response.text
+    assert response.json() == {
+        "session_exercise_id": items[0]["id"],
+        "exercise_id": raise_,
+        "target": "exercise",
+        "target_weight_kg": 12.5,
+    }
+    exercise = (await auth_client.get(f"/gym/exercises/{raise_}")).json()
+    assert exercise["working_weight_kg"] == 12.5
+    assert await _suggestions(auth_client, session) == [press]
+    assert (await auth_client.post(accept_url)).status_code == 422
+
+    async def weights(target: dict[str, Any], index: int = 0) -> list[float]:
+        found = (await auth_client.get(f"/gym/sessions/{target['id']}")).json()
+        return [s["weight_kg"] for s in found["exercises"][index]["sets"]]
+
+    assert await weights(same_day) == [5, 12.5, 12.5]
+    assert await weights(later) == [5, 12.5, 12.5, 10]
+    assert await weights(later, 1) == [5, 10, 10]
+
+
+async def test_exercise_weight_is_isolated_between_users(auth_client: AsyncClient) -> None:
+    squat = await _exercise(auth_client, "Squat")
+    session = await _log(auth_client, "2026-12-29", (squat, [_lift(50)] * 2))
+    accept = f"/gym/session-exercises/{session['exercises'][0]['id']}/weight-suggestion/accept"
+    other = await register_and_login(auth_client, "other@example.com")
+    assert (await auth_client.post(accept, headers=other)).status_code == 404
+    assert len(await _suggestions(auth_client, session)) == 1
+
+
+async def test_suggestion_query_count_does_not_grow_with_exercises(
+    auth_client: AsyncClient, engine: AsyncEngine
+) -> None:
+    ids = [await _exercise(auth_client, f"Exercise {n}") for n in range(5)]
+    for day, weight in (("2026-12-22", 10), ("2026-12-29", 12)):
+        one = await _log(auth_client, day, (ids[0], [_lift(weight)] * 2))
+        many = await _log(auth_client, day, *[(i, [_lift(weight)] * 2) for i in ids[1:]])
+    statements: list[str] = []
+
+    def record(_conn: Any, _cursor: Any, statement: str, *_: Any) -> None:
+        statements.append(statement)
+
+    event.listen(engine.sync_engine, "before_cursor_execute", record)
+    try:
+        assert len(await _suggestions(auth_client, one)) == 1
+        single = len(statements)
+        statements.clear()
+        assert len(await _suggestions(auth_client, many)) == 4
+        assert len(statements) == single
+    finally:
+        event.remove(engine.sync_engine, "before_cursor_execute", record)
+
+
+async def test_working_weight_is_editable_and_positive(auth_client: AsyncClient) -> None:
+    payload = exercise_payload("Squat", working_weight_kg=60)
+    created = (await auth_client.post("/gym/exercises", json=payload)).json()
+    assert created["working_weight_kg"] == 60
+    url = f"/gym/exercises/{created['id']}"
+    assert (await auth_client.patch(url, json={"name": "S"})).json()["working_weight_kg"] == 60
+    assert (await auth_client.patch(url, json={"working_weight_kg": 0})).status_code == 422
+    cleared = await auth_client.patch(url, json={"working_weight_kg": None})
+    assert cleared.json()["working_weight_kg"] is None
 
 
 async def test_weight_suggestions_are_isolated_between_users(auth_client: AsyncClient) -> None:

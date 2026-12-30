@@ -19,6 +19,7 @@ def _to_entity(model: ExerciseModel) -> Exercise:
         instructions=model.instructions,
         photo_key=model.photo_key,
         catalog_id=model.catalog_id,
+        working_weight_kg=model.working_weight_kg,
         created_at=model.created_at,
     )
 
@@ -38,6 +39,7 @@ class SqlAlchemyExerciseRepository:
             instructions=exercise.instructions,
             photo_key=exercise.photo_key,
             catalog_id=exercise.catalog_id,
+            working_weight_kg=exercise.working_weight_kg,
         )
         self._session.add(model)
         await self._flush()
@@ -68,6 +70,7 @@ class SqlAlchemyExerciseRepository:
         model.instructions = exercise.instructions
         model.photo_key = exercise.photo_key
         model.catalog_id = exercise.catalog_id
+        model.working_weight_kg = exercise.working_weight_kg
         await self._flush()
         return _to_entity(model)
 

@@ -49,6 +49,8 @@ class Exercise:
     photo_key: str | None = None
     # Entry of the exercise catalog that illustrates it; may no longer exist in the catalog.
     catalog_id: str | None = None
+    # Usual weight, for sessions whose routine does not plan the exercise.
+    working_weight_kg: float | None = None
     id: int | None = None
     created_at: datetime | None = None
 

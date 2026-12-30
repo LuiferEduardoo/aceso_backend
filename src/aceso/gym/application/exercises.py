@@ -16,6 +16,7 @@ UPDATABLE_FIELDS = {
     "exercise_type",
     "instructions",
     "catalog_id",
+    "working_weight_kg",
 }
 
 

@@ -9,10 +9,10 @@ from aceso.gym.api.deps import (
     WorkoutSessionServiceDep,
 )
 from aceso.gym.api.schemas import (
+    AcceptedWeightRead,
     ExerciseSetIn,
     ExerciseSetRead,
     ExerciseSetUpdate,
-    RoutineExerciseRead,
     SessionExerciseAdd,
     SessionExerciseRead,
     WeekSessionsCreate,
@@ -121,7 +121,7 @@ async def add_session_exercise(
 
 @sessions_router.get(
     "/{session_id}/weight-suggestions",
-    summary="Routine weights the user outgrew in this session (nothing changes until accepted)",
+    summary="Weights the user outgrew in this session (nothing changes until accepted)",
 )
 async def list_weight_suggestions(
     session_id: ResourceId, user_id: CurrentUserIdDep, service: WeightSuggestionServiceDep
@@ -132,12 +132,12 @@ async def list_weight_suggestions(
 
 @session_exercises_router.post(
     "/{session_exercise_id}/weight-suggestion/accept",
-    summary="Accept the suggested weight as the routine exercise's new target",
+    summary="Accept the suggested weight in the routine or, without one, in the exercise",
 )
 async def accept_weight_suggestion(
     session_exercise_id: ResourceId, user_id: CurrentUserIdDep, service: WeightSuggestionServiceDep
-) -> RoutineExerciseRead:
-    return RoutineExerciseRead.model_validate(await service.accept(user_id, session_exercise_id))
+) -> AcceptedWeightRead:
+    return AcceptedWeightRead.model_validate(await service.accept(user_id, session_exercise_id))
 
 
 @session_exercises_router.delete("/{session_exercise_id}", status_code=status.HTTP_204_NO_CONTENT)

@@ -22,7 +22,10 @@ from aceso.gym.domain.entities import (
     SetInterval,
     WeekSource,
 )
+from aceso.gym.domain.progression import WeightTarget
 from aceso.shared.api.schemas import Weekday
+
+WORKING_WEIGHT_DESCRIPTION = "Usual weight, used when no routine sets one for the exercise."
 
 
 class ExerciseCreate(BaseModel):
@@ -34,6 +37,9 @@ class ExerciseCreate(BaseModel):
     equipment: Equipment
     exercise_type: ExerciseType
     instructions: str | None = Field(default=None, description="Technique description.")
+    working_weight_kg: float | None = Field(
+        default=None, gt=0, allow_inf_nan=False, description=WORKING_WEIGHT_DESCRIPTION
+    )
 
 
 class ExerciseUpdate(BaseModel):
@@ -43,6 +49,9 @@ class ExerciseUpdate(BaseModel):
     equipment: Equipment | None = None
     exercise_type: ExerciseType | None = None
     instructions: str | None = None
+    working_weight_kg: float | None = Field(
+        default=None, gt=0, allow_inf_nan=False, description=WORKING_WEIGHT_DESCRIPTION
+    )
     catalog_id: str | None = Field(
         default=None,
         max_length=100,
@@ -85,6 +94,7 @@ class ExerciseRead(BaseModel):
     equipment: Equipment
     exercise_type: ExerciseType
     instructions: str | None
+    working_weight_kg: float | None = Field(description=WORKING_WEIGHT_DESCRIPTION)
     image_url: str | None = Field(description="The user's own photo.")
     catalog_id: str | None
     catalog_images: CatalogImagesRead | None = Field(
@@ -104,6 +114,7 @@ class ExerciseRead(BaseModel):
             equipment=exercise.equipment,
             exercise_type=exercise.exercise_type,
             instructions=exercise.instructions,
+            working_weight_kg=exercise.working_weight_kg,
             image_url=f"/gym/exercises/{exercise.id}/photo" if exercise.photo_key else None,
             catalog_id=exercise.catalog_id,
             catalog_images=CatalogImagesRead.from_entry(entry) if entry else None,
@@ -464,7 +475,21 @@ class WeightSuggestionRead(BaseModel):
 
     session_exercise_id: int
     exercise_id: int
+    target: WeightTarget = Field(
+        description="What accepting updates: the session's routine, or the exercise's own "
+        "working weight when the routine does not plan it."
+    )
     current_weight_kg: float | None = Field(
-        description="Target weight in the routine; null when it has none yet."
+        description="Weight in the target. For an exercise without a working weight, the one "
+        "reached in its previous session; null when there is none yet."
     )
     suggested_weight_kg: float
+
+
+class AcceptedWeightRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    session_exercise_id: int
+    exercise_id: int
+    target: WeightTarget
+    target_weight_kg: float

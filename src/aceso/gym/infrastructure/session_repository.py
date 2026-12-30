@@ -1,6 +1,8 @@
+from collections.abc import Collection
 from datetime import date
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, tuple_, update
+from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from aceso.gym.domain.entities import (
@@ -30,6 +32,9 @@ _SET_FIELDS = (
     "completed",
     "notes",
 )
+
+# Sessions of the same day follow the order they were created in.
+_CALENDAR_ORDER = tuple_(WorkoutSessionModel.scheduled_date, WorkoutSessionModel.id)
 
 
 def _interval_entity(model: SetIntervalModel) -> SetInterval:
@@ -191,6 +196,59 @@ class SqlAlchemyWorkoutSessionRepository:
             )
             for model, scheduled_date in await self._session.execute(stmt)
         ]
+
+    async def previous_weights(
+        self, session: WorkoutSession, exercise_ids: Collection[int], min_sets: int
+    ) -> dict[int, list[float]]:
+        stmt = (
+            select(SessionExerciseModel.exercise_id, func.array_agg(ExerciseSetModel.weight_kg))
+            .ext(distinct_on(SessionExerciseModel.exercise_id))
+            .join(WorkoutSessionModel, WorkoutSessionModel.id == SessionExerciseModel.session_id)
+            .join(ExerciseSetModel, ExerciseSetModel.session_exercise_id == SessionExerciseModel.id)
+            .where(
+                WorkoutSessionModel.user_id == session.user_id,
+                (session.scheduled_date, session.id) > _CALENDAR_ORDER,
+                SessionExerciseModel.exercise_id.in_(exercise_ids),
+                ExerciseSetModel.completed,
+                ExerciseSetModel.weight_kg.is_not(None),
+            )
+            .group_by(
+                SessionExerciseModel.exercise_id,
+                WorkoutSessionModel.scheduled_date,
+                WorkoutSessionModel.id,
+            )
+            .having(func.count() >= min_sets)
+            .order_by(
+                SessionExerciseModel.exercise_id,
+                WorkoutSessionModel.scheduled_date.desc(),
+                WorkoutSessionModel.id.desc(),
+            )
+        )
+        return {exercise_id: weights for exercise_id, weights in await self._session.execute(stmt)}
+
+    async def replace_planned_weight(
+        self, after: WorkoutSession, exercise_id: int, old_weight_kg: float, new_weight_kg: float
+    ) -> None:
+        planned_items = (
+            select(SessionExerciseModel.id)
+            .join(WorkoutSessionModel, WorkoutSessionModel.id == SessionExerciseModel.session_id)
+            .where(
+                WorkoutSessionModel.user_id == after.user_id,
+                WorkoutSessionModel.status == SessionStatus.PLANNED.value,
+                (after.scheduled_date, after.id) < _CALENDAR_ORDER,
+                SessionExerciseModel.exercise_id == exercise_id,
+            )
+        )
+        await self._session.execute(
+            update(ExerciseSetModel)
+            .where(
+                ExerciseSetModel.session_exercise_id.in_(planned_items),
+                ExerciseSetModel.completed.is_(False),
+                ExerciseSetModel.weight_kg == old_weight_kg,
+            )
+            .values(weight_kg=new_weight_kg)
+            .execution_options(synchronize_session="fetch")
+        )
 
     async def update(self, session: WorkoutSession) -> WorkoutSession:
         assert session.id is not None

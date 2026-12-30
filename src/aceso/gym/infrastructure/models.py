@@ -42,6 +42,7 @@ class ExerciseModel(IdMixin, TimestampMixin, Base):
     photo_key: Mapped[str | None] = mapped_column(Text)
     # Not a foreign key: the catalog ships with the code, not in the database.
     catalog_id: Mapped[str | None] = mapped_column(Text)
+    working_weight_kg: Mapped[float | None] = mapped_column(Double)
 
     __table_args__ = (
         CheckConstraint(f"muscle_group IN ({_sql_values(MuscleGroup)})", name="muscle_group"),
@@ -52,6 +53,9 @@ class ExerciseModel(IdMixin, TimestampMixin, Base):
         CheckConstraint(f"equipment IN ({_sql_values(Equipment)})", name="equipment"),
         CheckConstraint(f"exercise_type IN ({_sql_values(ExerciseType)})", name="exercise_type"),
         CheckConstraint("length(name) BETWEEN 1 AND 100", name="name_length"),
+        CheckConstraint(
+            "working_weight_kg IS NULL OR working_weight_kg > 0", name="working_weight"
+        ),
         Index("uq_exercises_user_id_name_lower", "user_id", func.lower(name), unique=True),
     )
 
