@@ -1,4 +1,4 @@
-"""Planner tools: agenda, calendar events, tasks and habits.
+"""Planner tools: agenda, calendar events, tasks, resolutions and habits.
 
 Writes that the REST API follows with a Google Calendar sync do the same here: the sync
 is scheduled through the same `GoogleSyncTrigger` and runs after the tool's transaction
@@ -23,6 +23,10 @@ from aceso.planner.api.schemas import (
     HabitLogRead,
     HabitRead,
     HabitStatsRead,
+    ResolutionCreate,
+    ResolutionRead,
+    ResolutionUpdate,
+    ResolutionYear,
     TaskCreate,
     TaskRead,
     TaskUpdate,
@@ -31,14 +35,16 @@ from aceso.planner.api.sync_trigger import GoogleSyncTrigger
 from aceso.planner.application.agenda import Agenda
 from aceso.planner.application.calendar import CalendarService
 from aceso.planner.application.habits import HabitService, HabitTracking
+from aceso.planner.application.resolutions import ResolutionService
 from aceso.planner.application.tasks import TaskService
-from aceso.planner.domain.entities import CalendarEvent, Task, TaskStatus
+from aceso.planner.domain.entities import CalendarEvent, Resolution, Task, TaskStatus
 from aceso.planner.infrastructure.event_repository import SqlAlchemyCalendarEventRepository
 from aceso.planner.infrastructure.google_link_repository import (
     SqlAlchemyGoogleCalendarLinkRepository,
 )
 from aceso.planner.infrastructure.google_sync_job import build_google_sync_runner
 from aceso.planner.infrastructure.habit_repository import SqlAlchemyHabitRepository
+from aceso.planner.infrastructure.resolution_repository import SqlAlchemyResolutionRepository
 from aceso.planner.infrastructure.task_repository import SqlAlchemyTaskRepository
 
 Id = Annotated[int, Field(ge=1)]
@@ -64,6 +70,10 @@ def _tasks(session: AsyncSession) -> TaskService:
     return TaskService(
         SqlAlchemyTaskRepository(session), SqlAlchemyCalendarEventRepository(session)
     )
+
+
+def _resolutions(session: AsyncSession) -> ResolutionService:
+    return ResolutionService(SqlAlchemyResolutionRepository(session))
 
 
 def _habits(session: AsyncSession) -> HabitService:
@@ -210,6 +220,43 @@ def register(kit: ScopedToolkit) -> None:
             task = await _tasks(tx.session).reopen(user_id, task_id)
             await _schedule_google_sync(kit.runtime, tx, user_id)
         return TaskRead.model_validate(task)
+
+    # Resolutions -------------------------------------------------------------------------
+
+    @kit.tool(
+        Scope.PLANNER_READ,
+        "List the user's New Year's resolutions, of one year or of all of them (latest first), "
+        "with their status and progress.",
+    )
+    async def list_resolutions(year: ResolutionYear | None = None) -> list[ResolutionRead]:
+        async with kit.runtime.transaction() as tx:
+            resolutions = await _resolutions(tx.session).list_all(kit.user_id(), year)
+        return [ResolutionRead.model_validate(r) for r in resolutions]
+
+    @kit.tool(
+        Scope.PLANNER_WRITE,
+        "Create a New Year's resolution for a year. target_value and unit are optional and make "
+        "it measurable (e.g. 12 books); a unit requires a target_value.",
+    )
+    async def create_resolution(resolution: ResolutionCreate) -> ResolutionRead:
+        async with kit.runtime.transaction() as tx:
+            created = await _resolutions(tx.session).create(
+                Resolution(user_id=kit.user_id(), **resolution.model_dump())
+            )
+        return ResolutionRead.model_validate(created)
+
+    @kit.tool(
+        Scope.PLANNER_WRITE,
+        "Update a resolution: progress (current_value is the new total, not an increment), status "
+        "(active, achieved or dropped) or details. Only the fields present in `changes` are "
+        "modified. Raising current_value to the target marks it as achieved.",
+    )
+    async def update_resolution(resolution_id: Id, changes: ResolutionUpdate) -> ResolutionRead:
+        values = changes.model_dump(exclude_unset=True)
+        reject_nulls(values, "year", "title", "status", "current_value")
+        async with kit.runtime.transaction() as tx:
+            updated = await _resolutions(tx.session).update(kit.user_id(), resolution_id, values)
+        return ResolutionRead.model_validate(updated)
 
     # Habits ------------------------------------------------------------------------------
 

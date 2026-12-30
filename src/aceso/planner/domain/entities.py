@@ -93,6 +93,34 @@ class Task:
         return self.scheduled_start is not None and self.scheduled_end is not None
 
 
+class ResolutionStatus(StrEnum):
+    ACTIVE = "active"
+    ACHIEVED = "achieved"
+    DROPPED = "dropped"
+
+
+@dataclass(slots=True)
+class Resolution:
+    """A New Year's resolution. With a `target_value` its progress can be measured."""
+
+    user_id: int
+    year: int
+    title: str
+    notes: str | None = None
+    status: ResolutionStatus = ResolutionStatus.ACTIVE
+    target_value: float | None = None
+    current_value: float = 0
+    unit: str | None = None
+    achieved_at: datetime | None = None
+    id: int | None = None
+    created_at: datetime | None = None
+    updated_at: datetime | None = None
+
+    @property
+    def reached_target(self) -> bool:
+        return self.target_value is not None and self.current_value >= self.target_value
+
+
 class EventSource(StrEnum):
     LOCAL = "local"
     GOOGLE = "google"

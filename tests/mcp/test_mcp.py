@@ -194,6 +194,7 @@ async def test_tools_list_only_shows_tools_allowed_by_the_key(
         "get_agenda",
         "list_events",
         "list_tasks",
+        "list_resolutions",
         "list_habits",
         "get_habit_stats",
     }
@@ -335,6 +336,27 @@ async def test_weight_suggestion_without_routine(auth_client: AsyncClient, mcp_a
     assert (accepted["target"], accepted["target_weight_kg"]) == ("exercise", 65)
     exercise = await mcp.ok("get_exercise", exercise_id=exercise["id"])
     assert exercise["working_weight_kg"] == 65
+
+
+async def test_resolution_tools(auth_client: AsyncClient, mcp_app: McpApp) -> None:
+    mcp = await mcp_client(auth_client, ["planner:read", "planner:write"])
+    wanted = {"year": 2027, "title": "Read", "target_value": 12, "unit": "books"}
+    created = await mcp.ok("create_resolution", resolution=wanted)
+    await mcp.ok("create_resolution", resolution={"year": 2026, "title": "Sleep more"})
+    assert [r["id"] for r in await mcp.ok("list_resolutions", year=2027)] == [created["id"]]
+    assert [r["year"] for r in await mcp.ok("list_resolutions")] == [2027, 2026]
+
+    done = await mcp.ok(
+        "update_resolution", resolution_id=created["id"], changes={"current_value": 12}
+    )
+    assert done["status"] == "achieved" and done["achieved_at"]
+    missing = await mcp.error("update_resolution", resolution_id=999, changes={"title": "x"})
+    assert missing == "Resolution not found"
+    assert "title cannot be null" in await mcp.error(
+        "update_resolution", resolution_id=created["id"], changes={"title": None}
+    )
+    read_only = await mcp_client(auth_client, ["planner:read"])
+    assert "'planner:write'" in await read_only.error("create_resolution", resolution=wanted)
 
 
 async def test_accept_weight_suggestion_requires_asking_the_user(

@@ -121,6 +121,9 @@ calendar days in the server's `TIMEZONE` (default `America/Bogota`).
 | `update_task` | `planner:write` | Update a task |
 | `complete_task` | `planner:write` | Mark a task as done |
 | `reopen_task` | `planner:write` | Reopen a task |
+| `list_resolutions` | `planner:read` | List New Year's resolutions, optionally of one year |
+| `create_resolution` | `planner:write` | Create a resolution, optionally with a measurable goal |
+| `update_resolution` | `planner:write` | Update a resolution's progress, status or details |
 | `list_habits` | `planner:read` | List habits |
 | `log_habit` | `planner:write` | Check in a habit for a day |
 | `unlog_habit` | `planner:write` | Remove a habit check-in |

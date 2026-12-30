@@ -9,6 +9,7 @@ from aceso.planner.application.agenda import Agenda
 from aceso.planner.application.calendar import CalendarService
 from aceso.planner.application.google_sync_runner import RunGoogleSync
 from aceso.planner.application.habits import HabitService, HabitTracking
+from aceso.planner.application.resolutions import ResolutionService
 from aceso.planner.application.tasks import TaskService
 from aceso.planner.domain.ports import (
     CalendarEventRepository,
@@ -24,6 +25,7 @@ from aceso.planner.infrastructure.google_link_repository import (
 )
 from aceso.planner.infrastructure.google_sync_job import build_google_sync_runner, google_gateway
 from aceso.planner.infrastructure.habit_repository import SqlAlchemyHabitRepository
+from aceso.planner.infrastructure.resolution_repository import SqlAlchemyResolutionRepository
 from aceso.planner.infrastructure.task_repository import SqlAlchemyTaskRepository
 from aceso.shared.api.deps import SessionDep, SessionmakerDep, SettingsDep
 from aceso.shared.infrastructure.oauth_state import JwtOAuthStateSigner
@@ -61,6 +63,13 @@ def get_task_service(session: SessionDep) -> TaskService:
 
 
 TaskServiceDep = Annotated[TaskService, Depends(get_task_service)]
+
+
+def get_resolution_service(session: SessionDep) -> ResolutionService:
+    return ResolutionService(SqlAlchemyResolutionRepository(session))
+
+
+ResolutionServiceDep = Annotated[ResolutionService, Depends(get_resolution_service)]
 
 
 def get_calendar_service(session: SessionDep, tz: PlannerTimezoneDep) -> CalendarService:

@@ -6,6 +6,7 @@ from sqlalchemy import (
     CheckConstraint,
     Date,
     DateTime,
+    Double,
     ForeignKey,
     Index,
     Integer,
@@ -22,6 +23,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 from aceso.planner.domain.entities import (
     EventSource,
     HabitFrequency,
+    ResolutionStatus,
     TaskPriority,
     TaskStatus,
 )
@@ -122,6 +124,36 @@ class TaskModel(IdMixin, TimestampMixin, Base):
             "scheduled_end IS NULL OR scheduled_end > scheduled_start", name="schedule_order"
         ),
         CheckConstraint("(status = 'done') = (completed_at IS NOT NULL)", name="completed_at"),
+    )
+
+
+class ResolutionModel(IdMixin, TimestampMixin, Base):
+    __tablename__ = "resolutions"
+
+    user_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("users.id", ondelete="CASCADE"))
+    year: Mapped[int] = mapped_column(SmallInteger)
+    title: Mapped[str] = mapped_column(Text)
+    notes: Mapped[str | None] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(Text, server_default="active")
+    target_value: Mapped[float | None] = mapped_column(Double)
+    current_value: Mapped[float] = mapped_column(Double, server_default="0")
+    unit: Mapped[str | None] = mapped_column(Text)
+    achieved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), sort_order=11
+    )
+
+    __table_args__ = (
+        # (user_id, year) also serves the user_id foreign key.
+        Index("ix_resolutions_user_id_year", "user_id", "year"),
+        CheckConstraint("year BETWEEN 2000 AND 2100", name="year"),
+        CheckConstraint("length(title) BETWEEN 1 AND 200", name="title_length"),
+        CheckConstraint(f"status IN ({_sql_values(ResolutionStatus)})", name="status"),
+        CheckConstraint("target_value IS NULL OR target_value > 0", name="target_value"),
+        CheckConstraint("current_value >= 0", name="current_value"),
+        CheckConstraint("unit IS NULL OR length(unit) BETWEEN 1 AND 30", name="unit_length"),
+        CheckConstraint("unit IS NULL OR target_value IS NOT NULL", name="unit_needs_target"),
+        CheckConstraint("(status = 'achieved') = (achieved_at IS NOT NULL)", name="achieved_at"),
     )
 
 

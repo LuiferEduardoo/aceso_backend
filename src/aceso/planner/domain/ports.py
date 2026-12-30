@@ -12,6 +12,7 @@ from aceso.planner.domain.entities import (
     OAuthTokens,
     RemoteEvent,
     RemoteEventPage,
+    Resolution,
     Task,
     TaskStatus,
 )
@@ -68,6 +69,20 @@ class TaskRepository(Protocol):
     async def update(self, task: Task) -> Task: ...
 
     async def delete(self, task: Task) -> None: ...
+
+
+class ResolutionRepository(Protocol):
+    async def add(self, resolution: Resolution) -> Resolution: ...
+
+    async def get(self, user_id: int, resolution_id: int) -> Resolution | None: ...
+
+    async def list_all(self, user_id: int, year: int | None = None) -> list[Resolution]:
+        """Latest year first, then in creation order."""
+        ...
+
+    async def update(self, resolution: Resolution) -> Resolution: ...
+
+    async def delete(self, resolution: Resolution) -> None: ...
 
 
 class CalendarEventRepository(Protocol):

@@ -10,11 +10,45 @@ from aceso.planner.domain.entities import (
     GoogleCalendarLink,
     Habit,
     HabitLog,
+    Resolution,
     Task,
     TaskStatus,
 )
 from aceso.shared.domain.credentials import IntegrationProvider
 from aceso.shared.domain.errors import AuthenticationError
+
+
+class FakeResolutionRepository:
+    def __init__(self) -> None:
+        self.items: dict[int, Resolution] = {}
+
+    async def add(self, resolution: Resolution) -> Resolution:
+        resolution = deepcopy(resolution)
+        resolution.id = len(self.items) + 1
+        resolution.created_at = resolution.updated_at = datetime.now(UTC)
+        self.items[resolution.id] = resolution
+        return deepcopy(resolution)
+
+    async def get(self, user_id: int, resolution_id: int) -> Resolution | None:
+        found = self.items.get(resolution_id)
+        return deepcopy(found) if found and found.user_id == user_id else None
+
+    async def list_all(self, user_id: int, year: int | None = None) -> list[Resolution]:
+        found = [
+            deepcopy(r)
+            for r in self.items.values()
+            if r.user_id == user_id and year in (None, r.year)
+        ]
+        return sorted(found, key=lambda r: (-r.year, r.id or 0))
+
+    async def update(self, resolution: Resolution) -> Resolution:
+        assert resolution.id is not None
+        self.items[resolution.id] = deepcopy(resolution)
+        return deepcopy(resolution)
+
+    async def delete(self, resolution: Resolution) -> None:
+        assert resolution.id is not None
+        del self.items[resolution.id]
 
 
 class FakeHabitRepository:

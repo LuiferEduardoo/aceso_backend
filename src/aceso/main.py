@@ -20,6 +20,7 @@ from aceso.mcp.server import MCP_PATH, McpApp, create_mcp_app
 from aceso.planner.api.calendar import agenda_router, events_router
 from aceso.planner.api.google import router as planner_google_router
 from aceso.planner.api.habits import router as planner_habits_router
+from aceso.planner.api.resolutions import router as planner_resolutions_router
 from aceso.planner.api.tasks import router as planner_tasks_router
 from aceso.planner.infrastructure.google_sync_job import PeriodicJob, build_google_sync_job
 from aceso.running.api.plans import planned_runs_router, plans_router
@@ -105,6 +106,7 @@ def create_app() -> FastAPI:
     app.include_router(activities_router)
     app.include_router(planner_habits_router)
     app.include_router(planner_tasks_router)
+    app.include_router(planner_resolutions_router)
     app.include_router(events_router)
     app.include_router(agenda_router)
     app.include_router(planner_google_router)

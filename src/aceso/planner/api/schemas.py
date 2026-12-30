@@ -1,4 +1,5 @@
 from datetime import date, datetime, time
+from typing import Annotated
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
@@ -8,10 +9,13 @@ from aceso.planner.domain.entities import (
     DEFAULT_TIMEZONE,
     EventSource,
     HabitFrequency,
+    ResolutionStatus,
     TaskPriority,
     TaskStatus,
 )
 from aceso.shared.api.schemas import Weekday
+
+ResolutionYear = Annotated[int, Field(ge=2000, le=2100)]
 
 
 class HabitCreate(BaseModel):
@@ -124,6 +128,50 @@ class TaskRead(BaseModel):
     scheduled_start: datetime | None
     scheduled_end: datetime | None
     completed_at: datetime | None
+    created_at: datetime
+    updated_at: datetime
+
+
+class ResolutionCreate(BaseModel):
+    year: ResolutionYear
+    title: str = Field(min_length=1, max_length=200)
+    notes: str | None = None
+    target_value: float | None = Field(
+        default=None, gt=0, allow_inf_nan=False, description="Measurable goal, e.g. 12 books."
+    )
+    unit: str | None = Field(
+        default=None, min_length=1, max_length=30, description="Requires a target_value."
+    )
+
+
+class ResolutionUpdate(BaseModel):
+    year: ResolutionYear | None = None
+    title: str | None = Field(default=None, min_length=1, max_length=200)
+    notes: str | None = None
+    status: ResolutionStatus | None = None
+    target_value: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    current_value: float | None = Field(
+        default=None,
+        ge=0,
+        allow_inf_nan=False,
+        description="Progress so far. Raising it to the target achieves an active resolution, "
+        "unless `status` is sent too.",
+    )
+    unit: str | None = Field(default=None, min_length=1, max_length=30)
+
+
+class ResolutionRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    year: int
+    title: str
+    notes: str | None
+    status: ResolutionStatus
+    target_value: float | None
+    current_value: float
+    unit: str | None
+    achieved_at: datetime | None
     created_at: datetime
     updated_at: datetime
 
