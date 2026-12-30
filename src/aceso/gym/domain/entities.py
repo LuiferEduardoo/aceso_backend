@@ -47,6 +47,8 @@ class Exercise:
     secondary_muscles: list[MuscleGroup] = field(default_factory=list)
     instructions: str | None = None
     photo_key: str | None = None
+    # Entry of the exercise catalog that illustrates it; may no longer exist in the catalog.
+    catalog_id: str | None = None
     id: int | None = None
     created_at: datetime | None = None
 

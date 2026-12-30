@@ -1,6 +1,7 @@
 from datetime import date
 from typing import Protocol
 
+from aceso.gym.domain.catalog import CatalogEntry, CatalogFilters, CatalogPage
 from aceso.gym.domain.entities import (
     Exercise,
     ExerciseHistoryEntry,
@@ -22,6 +23,16 @@ class ExerciseRepository(Protocol):
     async def update(self, exercise: Exercise) -> Exercise: ...
 
     async def delete(self, exercise: Exercise) -> None: ...
+
+
+class ExerciseCatalog(Protocol):
+    """Read-only source of ready-made exercises, shared by every user."""
+
+    async def search(self, filters: CatalogFilters, *, limit: int, offset: int) -> CatalogPage:
+        """Entries matching every filter, most relevant first; the text matches both languages."""
+        ...
+
+    async def get(self, catalog_id: str) -> CatalogEntry | None: ...
 
 
 class RoutineRepository(Protocol):
