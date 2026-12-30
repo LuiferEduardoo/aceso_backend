@@ -6,7 +6,9 @@ from typing import Annotated
 from pydantic import Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from aceso.gym.api.presenters import ExercisePresenter
 from aceso.gym.api.schemas import (
+    CatalogSearchRead,
     ExerciseCreate,
     ExerciseHistoryEntryRead,
     ExerciseRead,
@@ -25,6 +27,11 @@ from aceso.gym.api.schemas import (
     WorkoutSessionUpdate,
 )
 from aceso.gym.application.apply_routine import ApplyRoutine
+from aceso.gym.application.catalog import (
+    DEFAULT_CATALOG_LIMIT,
+    MAX_CATALOG_LIMIT,
+    CatalogService,
+)
 from aceso.gym.application.exercise_photos import decode_base64_photo, detect_photo_type
 from aceso.gym.application.exercises import ExerciseService
 from aceso.gym.application.routines import RoutineService
@@ -35,7 +42,17 @@ from aceso.gym.application.sessions import (
 )
 from aceso.gym.application.week_sessions import AddWeekSessions
 from aceso.gym.application.weight_suggestions import WeightSuggestionService
-from aceso.gym.domain.entities import Exercise, Routine, WeekSource, WorkoutSession
+from aceso.gym.domain.catalog import CatalogFilters
+from aceso.gym.domain.entities import (
+    Equipment,
+    Exercise,
+    ExerciseType,
+    MuscleGroup,
+    Routine,
+    WeekSource,
+    WorkoutSession,
+)
+from aceso.gym.domain.ports import ExerciseCatalog
 from aceso.gym.infrastructure.exercise_repository import SqlAlchemyExerciseRepository
 from aceso.gym.infrastructure.routine_repository import SqlAlchemyRoutineRepository
 from aceso.gym.infrastructure.session_repository import SqlAlchemyWorkoutSessionRepository
@@ -46,11 +63,18 @@ from aceso.shared.domain.storage import FileStorage
 
 Id = Annotated[int, Field(ge=1)]
 FromDate = Annotated[date, Field(description="First day, inclusive (YYYY-MM-DD)")]
+CatalogId = Annotated[
+    str, Field(min_length=1, max_length=100, description="id from search_exercise_catalog")
+]
 ToDate = Annotated[date, Field(description="Last day, inclusive (YYYY-MM-DD)")]
 
 
-def _exercises(session: AsyncSession, storage: FileStorage | None = None) -> ExerciseService:
-    return ExerciseService(SqlAlchemyExerciseRepository(session), storage)
+def _exercises(
+    session: AsyncSession,
+    storage: FileStorage | None = None,
+    catalog: ExerciseCatalog | None = None,
+) -> ExerciseService:
+    return ExerciseService(SqlAlchemyExerciseRepository(session), storage, catalog)
 
 
 def _routines(session: AsyncSession) -> RoutineService:
@@ -72,31 +96,35 @@ def _suggestions(session: AsyncSession) -> WeightSuggestionService:
 
 
 def register(kit: ScopedToolkit) -> None:
+    def present() -> ExercisePresenter:
+        return ExercisePresenter(kit.runtime.exercise_catalog())
+
     # Exercises ---------------------------------------------------------------------------
 
-    @kit.tool(Scope.GYM_READ, "List the user's exercise catalog.")
+    @kit.tool(Scope.GYM_READ, "List the user's own exercises.")
     async def list_exercises() -> list[ExerciseRead]:
         async with kit.runtime.transaction() as tx:
             exercises = await _exercises(tx.session).list_all(kit.user_id())
-        return [ExerciseRead.from_entity(e) for e in exercises]
+        return await present().many(exercises)
 
     @kit.tool(Scope.GYM_READ, "Get one exercise by id.")
     async def get_exercise(exercise_id: Id) -> ExerciseRead:
         async with kit.runtime.transaction() as tx:
             exercise = await _exercises(tx.session).get(kit.user_id(), exercise_id)
-        return ExerciseRead.from_entity(exercise)
+        return await present().one(exercise)
 
     @kit.tool(
         Scope.GYM_WRITE,
-        "Create an exercise in the user's catalog. secondary_muscles must be unique and "
-        "must not include the primary muscle_group.",
+        "Create one of the user's own exercises from scratch. Check list_exercises first, and "
+        "prefer add_catalog_exercise when the exercise catalog has it. secondary_muscles must be "
+        "unique and must not include the primary muscle_group.",
     )
     async def create_exercise(exercise: ExerciseCreate) -> ExerciseRead:
         async with kit.runtime.transaction() as tx:
             created = await _exercises(tx.session).create(
                 Exercise(user_id=kit.user_id(), **exercise.model_dump())
             )
-        return ExerciseRead.from_entity(created)
+        return await present().one(created)
 
     @kit.tool(
         Scope.GYM_WRITE, "Update an exercise. Only the fields present in `changes` are modified."
@@ -107,8 +135,9 @@ def register(kit: ScopedToolkit) -> None:
             values, "name", "muscle_group", "secondary_muscles", "equipment", "exercise_type"
         )
         async with kit.runtime.transaction() as tx:
-            exercise = await _exercises(tx.session).update(kit.user_id(), exercise_id, values)
-        return ExerciseRead.from_entity(exercise)
+            service = _exercises(tx.session, catalog=kit.runtime.exercise_catalog())
+            exercise = await service.update(kit.user_id(), exercise_id, values)
+        return await present().one(exercise)
 
     @kit.tool(
         Scope.GYM_READ,
@@ -165,7 +194,65 @@ def register(kit: ScopedToolkit) -> None:
         async with kit.runtime.transaction() as tx:
             service = _exercises(tx.session, kit.runtime.file_storage())
             exercise = await service.set_photo(user_id, exercise_id, media_type, content)
-        return ExerciseRead.from_entity(exercise)
+        return await present().one(exercise)
+
+    # Exercise catalog --------------------------------------------------------------------
+
+    @kit.tool(
+        Scope.GYM_READ,
+        "Search the shared catalog of ready-made exercises (with animations) by words of their "
+        "Spanish or English name, primary muscle, equipment or type. Call list_exercises first: "
+        "if the user already has the exercise, use that one instead of adding a duplicate. "
+        "linked_exercise is the user's exercise already linked to the entry, if any. `total` "
+        "counts every match; page with limit/offset.",
+    )
+    async def search_exercise_catalog(
+        query: Annotated[str | None, Field(max_length=100)] = None,
+        muscle_group: MuscleGroup | None = None,
+        equipment: Equipment | None = None,
+        exercise_type: ExerciseType | None = None,
+        limit: Annotated[int, Field(ge=1, le=MAX_CATALOG_LIMIT)] = DEFAULT_CATALOG_LIMIT,
+        offset: Annotated[int, Field(ge=0)] = 0,
+    ) -> CatalogSearchRead:
+        filters = CatalogFilters(query, muscle_group, equipment, exercise_type)
+        async with kit.runtime.transaction() as tx:
+            service = CatalogService(
+                kit.runtime.exercise_catalog(), SqlAlchemyExerciseRepository(tx.session)
+            )
+            matches = await service.search(kit.user_id(), filters, limit=limit, offset=offset)
+        return CatalogSearchRead.from_matches(matches)
+
+    @kit.tool(
+        Scope.GYM_WRITE,
+        "Add a catalog exercise to the user's own exercises, optionally under another name. "
+        "First check list_exercises: if the user already has the same exercise under any name, "
+        "do not add it; offer link_exercise_to_catalog instead, which keeps its history. Fails "
+        "if the entry is already added or the name is taken.",
+    )
+    async def add_catalog_exercise(
+        catalog_id: CatalogId,
+        name: Annotated[str | None, Field(min_length=1, max_length=100)] = None,
+    ) -> ExerciseRead:
+        async with kit.runtime.transaction() as tx:
+            service = CatalogService(
+                kit.runtime.exercise_catalog(), SqlAlchemyExerciseRepository(tx.session)
+            )
+            exercise = await service.add(kit.user_id(), catalog_id, name)
+        return await present().one(exercise)
+
+    @kit.tool(
+        Scope.GYM_WRITE,
+        "Link one of the user's exercises to a catalog entry so it shows its animation, or "
+        "unlink it with catalog_id null. Only the link changes: name, muscles, instructions, "
+        "photo and history stay as they are.",
+    )
+    async def link_exercise_to_catalog(
+        exercise_id: Id, catalog_id: CatalogId | None
+    ) -> ExerciseRead:
+        async with kit.runtime.transaction() as tx:
+            service = _exercises(tx.session, catalog=kit.runtime.exercise_catalog())
+            exercise = await service.update(kit.user_id(), exercise_id, {"catalog_id": catalog_id})
+        return await present().one(exercise)
 
     # Routines ----------------------------------------------------------------------------
 

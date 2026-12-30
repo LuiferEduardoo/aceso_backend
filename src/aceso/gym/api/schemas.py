@@ -1,8 +1,14 @@
 from datetime import date, datetime
-from typing import Self
+from typing import Any, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from aceso.gym.application.catalog import CatalogMatch, CatalogMatches
+from aceso.gym.domain.catalog import (
+    CatalogEntry,
+    CatalogImageKind,
+    CatalogText,
+)
 from aceso.gym.domain.entities import (
     Equipment,
     Exercise,
@@ -37,6 +43,38 @@ class ExerciseUpdate(BaseModel):
     equipment: Equipment | None = None
     exercise_type: ExerciseType | None = None
     instructions: str | None = None
+    catalog_id: str | None = Field(
+        default=None,
+        max_length=100,
+        description="Catalog entry that illustrates it (images only; nothing else changes). "
+        "null unlinks it.",
+    )
+
+
+class CatalogImagesRead(BaseModel):
+    """Public image URLs, relative to the API root and safe to cache forever."""
+
+    thumb_url: str | None
+    card_url: str | None
+    animation_url: str | None = Field(description="Animated WebP; null if nothing moves in it.")
+    still_url: str | None = Field(description="Full-size picture of entries without animation.")
+
+    @classmethod
+    def from_entry(cls, entry: CatalogEntry) -> "CatalogImagesRead | None":
+        if not entry.images:
+            return None
+
+        def url(kind: CatalogImageKind) -> str | None:
+            if kind not in entry.images:
+                return None
+            return f"/gym/catalog/{entry.id}/images/{entry.version}/{kind.value}.webp"
+
+        return cls(
+            thumb_url=url(CatalogImageKind.THUMB),
+            card_url=url(CatalogImageKind.CARD),
+            animation_url=url(CatalogImageKind.ANIMATION),
+            still_url=url(CatalogImageKind.STILL),
+        )
 
 
 class ExerciseRead(BaseModel):
@@ -47,11 +85,16 @@ class ExerciseRead(BaseModel):
     equipment: Equipment
     exercise_type: ExerciseType
     instructions: str | None
-    image_url: str | None
+    image_url: str | None = Field(description="The user's own photo.")
+    catalog_id: str | None
+    catalog_images: CatalogImagesRead | None = Field(
+        description="Images of the linked catalog entry, if it has any."
+    )
     created_at: datetime
 
     @classmethod
-    def from_entity(cls, exercise: Exercise) -> "ExerciseRead":
+    def from_entity(cls, exercise: Exercise, entry: CatalogEntry | None) -> "ExerciseRead":
+        """`entry` is the linked catalog entry; None when unlinked or gone from the catalog."""
         assert exercise.id is not None and exercise.created_at is not None
         return cls(
             id=exercise.id,
@@ -62,8 +105,112 @@ class ExerciseRead(BaseModel):
             exercise_type=exercise.exercise_type,
             instructions=exercise.instructions,
             image_url=f"/gym/exercises/{exercise.id}/photo" if exercise.photo_key else None,
+            catalog_id=exercise.catalog_id,
+            catalog_images=CatalogImagesRead.from_entry(entry) if entry else None,
             created_at=exercise.created_at,
         )
+
+
+class LinkedExerciseRead(BaseModel):
+    id: int
+    name: str
+
+
+class CatalogItemRead(BaseModel):
+    id: str
+    name: str
+    name_en: str
+    muscle_group: MuscleGroup
+    secondary_muscles: list[MuscleGroup]
+    equipment: Equipment
+    exercise_type: ExerciseType
+    images: CatalogImagesRead | None
+    linked_exercise: LinkedExerciseRead | None = Field(
+        description="The user's exercise already linked to this entry, if any."
+    )
+
+    @classmethod
+    def from_match(cls, match: CatalogMatch) -> Self:
+        return cls(**cls._fields_of(match))
+
+    @staticmethod
+    def _fields_of(match: CatalogMatch) -> dict[str, Any]:
+        entry, linked = match.entry, match.linked_exercise
+        return {
+            "id": entry.id,
+            "name": entry.name,
+            "name_en": entry.name_en,
+            "muscle_group": entry.muscle_group,
+            "secondary_muscles": list(entry.secondary_muscles),
+            "equipment": entry.equipment,
+            "exercise_type": entry.exercise_type,
+            "images": CatalogImagesRead.from_entry(entry),
+            "linked_exercise": (
+                LinkedExerciseRead(id=linked.id, name=linked.name)
+                if linked is not None and linked.id is not None
+                else None
+            ),
+        }
+
+
+class CatalogSearchRead(BaseModel):
+    items: list[CatalogItemRead]
+    total: int = Field(description="Matches in the whole catalog, not only in this page.")
+
+    @classmethod
+    def from_matches(cls, matches: CatalogMatches) -> "CatalogSearchRead":
+        return cls(
+            items=[CatalogItemRead.from_match(match) for match in matches.items],
+            total=matches.total,
+        )
+
+
+class CatalogSourceRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    source: str
+    author: str
+    license: str = Field(description="SPDX identifier, e.g. CC-BY-SA-4.0.")
+    url: str
+
+
+class CatalogCreditRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    covers: list[CatalogText]
+    work: CatalogSourceRead
+    based_on: CatalogSourceRead | None = Field(
+        description="The original, when `work` is a translation or a rewrite."
+    )
+
+
+class CatalogEntryRead(CatalogItemRead):
+    instructions: str | None = Field(description="Numbered steps, one per line.")
+    machine_name: bool = Field(description="The Spanish name was made by or with the help of AI.")
+    machine_instructions: bool = Field(
+        description="The Spanish instructions were made by or with the help of AI."
+    )
+    credits: list[CatalogCreditRead]
+
+    @classmethod
+    def from_match(cls, match: CatalogMatch) -> Self:
+        entry = match.entry
+        return cls(
+            **cls._fields_of(match),
+            instructions=entry.instructions,
+            machine_name=entry.machine_name,
+            machine_instructions=entry.machine_instructions,
+            credits=[CatalogCreditRead.model_validate(credit) for credit in entry.credits],
+        )
+
+
+class CatalogAdd(BaseModel):
+    name: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=100,
+        description="Name for the new exercise; the catalog's by default.",
+    )
 
 
 class RoutineExerciseIn(BaseModel):

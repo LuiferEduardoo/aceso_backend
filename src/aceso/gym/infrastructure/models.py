@@ -40,6 +40,8 @@ class ExerciseModel(IdMixin, TimestampMixin, Base):
     exercise_type: Mapped[str] = mapped_column(Text)
     instructions: Mapped[str | None] = mapped_column(Text)
     photo_key: Mapped[str | None] = mapped_column(Text)
+    # Not a foreign key: the catalog ships with the code, not in the database.
+    catalog_id: Mapped[str | None] = mapped_column(Text)
 
     __table_args__ = (
         CheckConstraint(f"muscle_group IN ({_sql_values(MuscleGroup)})", name="muscle_group"),

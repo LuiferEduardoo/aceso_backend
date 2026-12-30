@@ -6,6 +6,8 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.routing import Route
 
+from aceso.gym.api.catalog import images_router as gym_catalog_images_router
+from aceso.gym.api.catalog import router as gym_catalog_router
 from aceso.gym.api.exercises import router as gym_exercises_router
 from aceso.gym.api.routines import router as gym_routines_router
 from aceso.gym.api.sessions import session_exercises_router, sessions_router, sets_router
@@ -90,6 +92,8 @@ def create_app() -> FastAPI:
     app.include_router(passwords_router)
     app.include_router(api_keys_router)
     app.include_router(gym_exercises_router)
+    app.include_router(gym_catalog_router)
+    app.include_router(gym_catalog_images_router)
     app.include_router(gym_routines_router)
     app.include_router(sessions_router)
     app.include_router(session_exercises_router)

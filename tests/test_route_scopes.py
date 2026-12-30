@@ -10,8 +10,11 @@ from aceso.main import create_app
 
 MODULES = {"gym", "health", "running", "planner"}
 UNAUTHENTICATED_MODULE_ROUTES = {
+    # OAuth providers redirect the browser here without a token; the signed state names the user.
     ("GET", "/running/strava/callback"),
     ("GET", "/planner/google/callback"),
+    # Openly licensed pictures, the same for everyone: <img> cannot send a token.
+    ("GET", "/gym/catalog/{catalog_id}/images/{version}/{kind}.webp"),
 }
 
 
@@ -76,7 +79,7 @@ def test_scope_guard_matches_the_route_module() -> None:
         assert all(guard.module.value == route.module for guard in guards), route.path
 
 
-def test_only_oauth_callbacks_are_unauthenticated() -> None:
+def test_only_the_listed_module_routes_are_unauthenticated() -> None:
     unauthenticated = {
         (method, route.path)
         for route in _module_routes()

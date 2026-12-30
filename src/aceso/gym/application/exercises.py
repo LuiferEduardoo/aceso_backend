@@ -2,7 +2,7 @@ import uuid
 from typing import Any
 
 from aceso.gym.domain.entities import Exercise
-from aceso.gym.domain.ports import ExerciseRepository
+from aceso.gym.domain.ports import ExerciseCatalog, ExerciseRepository
 from aceso.shared.domain.errors import InvalidOperationError, NotFoundError
 from aceso.shared.domain.storage import FileStorage
 
@@ -15,13 +15,20 @@ UPDATABLE_FIELDS = {
     "equipment",
     "exercise_type",
     "instructions",
+    "catalog_id",
 }
 
 
 class ExerciseService:
-    def __init__(self, exercises: ExerciseRepository, storage: FileStorage | None = None) -> None:
+    def __init__(
+        self,
+        exercises: ExerciseRepository,
+        storage: FileStorage | None = None,
+        catalog: ExerciseCatalog | None = None,
+    ) -> None:
         self._exercises = exercises
         self._storage = storage
+        self._catalog = catalog
 
     async def create(self, exercise: Exercise) -> Exercise:
         _ensure_valid(exercise)
@@ -38,6 +45,10 @@ class ExerciseService:
 
     async def update(self, user_id: int, exercise_id: int, changes: dict[str, Any]) -> Exercise:
         exercise = await self.get(user_id, exercise_id)
+        catalog_id = changes.get("catalog_id")
+        # An unchanged id is not checked: it may have left the catalog since it was linked.
+        if catalog_id is not None and catalog_id != exercise.catalog_id:
+            await self._ensure_in_catalog(catalog_id)
         for field, value in changes.items():
             if field in UPDATABLE_FIELDS:
                 setattr(exercise, field, value)
@@ -85,6 +96,12 @@ class ExerciseService:
             exercise = await self._exercises.update(exercise)
             await self._require_storage().delete(key)
         return exercise
+
+    async def _ensure_in_catalog(self, catalog_id: str) -> None:
+        if self._catalog is None:
+            raise RuntimeError("ExerciseService requires an ExerciseCatalog to link exercises")
+        if await self._catalog.get(catalog_id) is None:
+            raise InvalidOperationError(f"Unknown catalog_id '{catalog_id}'")
 
     def _require_storage(self) -> FileStorage:
         if self._storage is None:

@@ -62,12 +62,15 @@ calendar days in the server's `TIMEZONE` (default `America/Bogota`).
 
 | Tool | Scope | What it does |
 |---|---|---|
-| `list_exercises` | `gym:read` | List the exercise catalog |
+| `list_exercises` | `gym:read` | List your own exercises |
 | `get_exercise` | `gym:read` | Get one exercise |
-| `create_exercise` | `gym:write` | Create an exercise |
+| `create_exercise` | `gym:write` | Create an exercise from scratch |
 | `update_exercise` | `gym:write` | Update fields of an exercise |
 | `get_exercise_history` | `gym:read` | Completed sets and intervals of an exercise per session, newest first |
 | `set_exercise_photo` | `gym:write` | Set or replace an exercise photo from `image_url` (recommended) or `image_base64` |
+| `search_exercise_catalog` | `gym:read` | Search the catalog of ready-made exercises by name, muscle, equipment or type |
+| `add_catalog_exercise` | `gym:write` | Add a catalog exercise to your exercises, optionally with another name |
+| `link_exercise_to_catalog` | `gym:write` | Show a catalog animation on one of your exercises, or remove it (`catalog_id: null`) |
 | `list_routines` | `gym:read` | List routines (workout templates) with their weekdays |
 | `get_routine` | `gym:read` | Get one routine |
 | `create_routine` | `gym:write` | Create a routine with ordered exercises, targets and optional weekdays |
@@ -136,6 +139,12 @@ Planner writes trigger the same automatic Google Calendar sync as the REST API (
 Sessions already on the calendar are never duplicated, so it is safe to repeat; the result says
 what was created and how many already existed (`skipped_existing`). The assistant should ask
 which source to use if you did not say.
+
+The exercise catalog is shared and read-only; `search_exercise_catalog` tells which of your
+exercises is already linked to each entry (`linked_exercise`). The assistant should look at
+`list_exercises` before adding one, and link an exercise you already have instead of adding it
+again: linking keeps its name, sets and history. The image URLs in the results are relative to
+the API root and public.
 
 `set_exercise_photo` accepts JPEG, PNG and WEBP up to `MAX_UPLOAD_BYTES` (5 MB by default).
 `image_url` must be a public `https` link on the default port, without credentials; private

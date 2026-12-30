@@ -76,17 +76,17 @@ class McpClient:
     async def tool_names(self) -> set[str]:
         return {tool["name"] for tool in (await self.rpc("tools/list"))["tools"]}
 
-    async def call(self, name: str, **arguments: Any) -> dict[str, Any]:
+    async def call(self, name: str, /, **arguments: Any) -> dict[str, Any]:
         return await self.rpc("tools/call", {"name": name, "arguments": arguments})
 
-    async def ok(self, name: str, **arguments: Any) -> Any:
+    async def ok(self, name: str, /, **arguments: Any) -> Any:
         result = await self.call(name, **arguments)
         assert not result.get("isError"), result
         structured = result["structuredContent"]
         # Non-object results (lists) are wrapped by the SDK as {"result": ...}.
         return structured["result"] if set(structured) == {"result"} else structured
 
-    async def error(self, name: str, **arguments: Any) -> str:
+    async def error(self, name: str, /, **arguments: Any) -> str:
         """The tool error message, without the SDK's "Error executing tool <name>: " prefix."""
         result = await self.call(name, **arguments)
         assert result.get("isError") is True, result
@@ -507,6 +507,52 @@ async def test_set_exercise_photo_download_failure_keeps_the_photo(
     assert message == "Could not download the image"
     response = await auth_client.get(f"/gym/exercises/{exercise_id}/photo")
     assert response.content == PNG
+
+
+async def test_catalog_tools_search_add_and_link(auth_client: AsyncClient, mcp_app: McpApp) -> None:
+    mcp = await mcp_client(auth_client, ["gym:read", "gym:write"])
+    found = await mcp.ok(
+        "search_exercise_catalog", query="curl barra", equipment="barbell", limit=2
+    )
+    assert found["total"] > len(found["items"]) == 2
+    assert found["items"][0]["linked_exercise"] is None
+
+    own = await mcp.ok("create_exercise", exercise=exercise_payload("Curl con barra"))
+    assert "already exists" in await mcp.error("add_catalog_exercise", catalog_id="wger-91")
+    linked = await mcp.ok("link_exercise_to_catalog", exercise_id=own["id"], catalog_id="wger-91")
+    assert linked["catalog_images"]["animation_url"].endswith(
+        "/wger-91/images/1.2.0/animation.webp"
+    )
+    assert (linked["name"], linked["muscle_group"]) == (own["name"], own["muscle_group"])
+    message = await mcp.error("add_catalog_exercise", catalog_id="wger-91", name="Otro")
+    assert "already added as 'Curl con barra'" in message
+    assert await mcp.ok("list_exercises") == [linked]
+
+    unlinked = await mcp.ok("link_exercise_to_catalog", exercise_id=own["id"], catalog_id=None)
+    assert unlinked == own
+    added = await mcp.ok("add_catalog_exercise", catalog_id="wger-91", name="Curl de catálogo")
+    assert (added["name"], added["catalog_id"]) == ("Curl de catálogo", "wger-91")
+
+    assert "Unknown catalog_id" in await mcp.error(
+        "link_exercise_to_catalog", exercise_id=own["id"], catalog_id="nope"
+    )
+    assert "Exercise not found" in await mcp.error(
+        "link_exercise_to_catalog", exercise_id=9999, catalog_id="wger-91"
+    )
+    assert "not found" in await mcp.error("add_catalog_exercise", catalog_id="nope")
+
+
+async def test_catalog_tools_scopes_and_guidance(auth_client: AsyncClient, mcp_app: McpApp) -> None:
+    writes = {"add_catalog_exercise", "link_exercise_to_catalog"}
+    read_only = await mcp_client(auth_client, ["gym:read"])
+    names = await read_only.tool_names()
+    assert "search_exercise_catalog" in names and not names & writes
+    assert "'gym:write'" in await read_only.error("add_catalog_exercise", catalog_id="wger-91")
+
+    mcp = await mcp_client(auth_client, ["gym:read", "gym:write"])
+    tools = {tool["name"]: tool["description"] for tool in (await mcp.rpc("tools/list"))["tools"]}
+    for name in ("search_exercise_catalog", "add_catalog_exercise", "create_exercise"):
+        assert "list_exercises" in tools[name], name
 
 
 async def test_invalid_enum_is_a_tool_error(auth_client: AsyncClient, mcp_app: McpApp) -> None:

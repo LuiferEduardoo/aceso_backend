@@ -10,8 +10,8 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from aceso.gym.api.deps import get_image_downloader
-from aceso.gym.domain.ports import ImageDownloader
+from aceso.gym.api.deps import get_exercise_catalog, get_image_downloader
+from aceso.gym.domain.ports import ExerciseCatalog, ImageDownloader
 from aceso.planner.api.deps import get_google_gateway
 from aceso.planner.domain.ports import GoogleCalendarGateway
 from aceso.planner.infrastructure.google_sync_job import google_gateway
@@ -69,6 +69,9 @@ class McpRuntime:
 
     def image_downloader(self) -> ImageDownloader:
         return self._provide(get_image_downloader, get_image_downloader)
+
+    def exercise_catalog(self) -> ExerciseCatalog:
+        return self._provide(get_exercise_catalog, get_exercise_catalog)
 
     @asynccontextmanager
     async def transaction(self) -> AsyncIterator[ToolTransaction]:
